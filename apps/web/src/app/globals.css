@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Guardian Flow palette: navy / teal / cyan / white. Values are "R G B" for Tailwind alpha support. */
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --bg: 244 248 250;
+  --surface: 255 255 255;
+  --surface-2: 238 244 247;
+  --fg: 10 31 60;
+  --muted: 92 111 132;
+  --border: 222 231 238;
+  --navy: 10 31 60;
+  --primary: 13 148 136;
+  --primary-fg: 255 255 255;
+  --accent: 6 182 212;
+  --danger: 220 38 38;
+  --warning: 217 119 6;
+  --success: 5 150 105;
+  --shadow: 10 31 60;
+  color-scheme: light;
+}
+.dark {
+  --bg: 6 17 32;
+  --surface: 11 27 46;
+  --surface-2: 16 37 62;
+  --fg: 230 240 248;
+  --muted: 140 163 186;
+  --border: 28 52 82;
+  --navy: 6 20 40;
+  --primary: 45 212 191;
+  --primary-fg: 4 24 40;
+  --accent: 34 211 238;
+  --danger: 248 113 113;
+  --warning: 251 191 36;
+  --success: 52 211 153;
+  --shadow: 0 0 0;
+  color-scheme: dark;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body {
+  @apply bg-bg text-fg antialiased;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  background-image:
+    radial-gradient(1000px 500px at 100% -10%, rgb(var(--accent) / 0.08), transparent 60%),
+    radial-gradient(800px 400px at -10% 0%, rgb(var(--primary) / 0.07), transparent 60%);
+  background-attachment: fixed;
+}
+*:focus-visible { @apply outline-none ring-2 ring-primary/60 ring-offset-2 ring-offset-bg; }
+::selection { background: rgb(var(--accent) / 0.3); }
+
+dialog { color: inherit; }
+dialog::backdrop { background: rgb(6 20 40 / 0.55); backdrop-filter: blur(3px); animation: fade-in .2s ease both; }
+
+.leaflet-container { font-family: inherit; background: rgb(var(--surface-2)); }
+.dark .leaflet-tile-pane { filter: brightness(.7) contrast(1.1) saturate(.7) hue-rotate(185deg) invert(.92) hue-rotate(180deg); }
+.gf-pulse { animation: gf-pulse 2s ease-out infinite; }
+@keyframes gf-pulse { 0% { box-shadow: 0 0 0 0 rgb(var(--accent) / .5); } 100% { box-shadow: 0 0 0 14px rgb(var(--accent) / 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

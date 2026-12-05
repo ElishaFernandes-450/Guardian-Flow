@@ -1,0 +1,50 @@
+# ---- Secrets: never commit ------------------------------------------------
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*serviceAccount*.json
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+supabase/.env
+supabase/.temp/
+supabase/.branches/
+
+# ---- Dependencies & build output ------------------------------------------
+node_modules/
+.next/
+out/
+dist/
+build/
+.open-next/
+.wrangler/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# ---- Mobile (for the upcoming Android / iOS apps) --------------------------
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+ios/Pods/
+ios/build/
+xcuserdata/
+DerivedData/
+
+# ---- Editors, OS, logs ------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+npm-debug.log*
+*.zip
