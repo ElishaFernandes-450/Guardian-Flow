@@ -1,9 +1,11 @@
 -- =============================================================================
 -- 0007_restriction_fixes.sql  --  Reviewed; applied only by you in the Supabase SQL Editor (see docs/SETUP_SUPABASE.md).
--- Fixes audit findings A1-A10 for app restrictions. Additive: nothing from
--- migrations 0001-0006 is edited. Two policies and two functions are replaced in
--- place (cmd_select, cmd_update, bump_settings_version, bump_child_settings_version)
--- and one policy plus one privilege are removed (apps_delete, DELETE on installed_apps).
+-- Fixes audit findings A1-A10 for app restrictions and review findings B1-B6 (see the section
+-- headings below). Additive: no earlier migration file is edited. Two policies and four
+-- functions are replaced in place with CREATE OR REPLACE (cmd_select, cmd_update,
+-- bump_settings_version, bump_child_settings_version, guard_command_update,
+-- child_location_enabled) and one policy plus one privilege are removed (apps_delete,
+-- DELETE on installed_apps).
 -- The whole file is one transaction: it applies completely or not at all.
 -- =============================================================================
 begin;
@@ -59,8 +61,14 @@ end $$;
 -- ---------------------------------------------------------------------------
 create function public._family_tz(fid uuid) returns text
 language sql stable security definer set search_path = '' as $$
+  -- B2: only a verified parent of the family, or the family's own active child phone, gets the real zone.
+  -- Anyone else gets the same 'UTC' an unknown zone name gets, so the answer reveals nothing about another family.
   select coalesce((select f.timezone from public.families f
-                    where f.id = fid and exists (select 1 from pg_catalog.pg_timezone_names z where z.name = f.timezone)), 'UTC');
+                    where f.id = fid
+                      and exists (select 1 from pg_catalog.pg_timezone_names z where z.name = f.timezone)
+                      and (public.is_family_staff(fid)
+                           or exists (select 1 from public.devices d
+                                       where d.family_id = fid and d.auth_user_id = (select auth.uid()) and d.status = 'active'))), 'UTC');
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -355,8 +363,11 @@ language sql immutable set search_path = '' as $$
         and jsonb_typeof(e.value) = 'boolean'),
     '{}'::jsonb);
 $$;
+-- B1: runs as the function owner so a signed-in user's UPDATE on devices (a parent renaming a phone, a phone
+-- reporting its own permissions) can use the sanitizer without being given EXECUTE on it. It does not look at
+-- current_user, so it cleans the value for every caller.
 create function public.guard_device_permissions() returns trigger
-language plpgsql set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 begin
   new.permissions := public.clean_device_permissions(new.permissions);
   return new;
@@ -367,17 +378,112 @@ update public.devices set permissions = public.clean_device_permissions(permissi
  where permissions is distinct from public.clean_device_permissions(permissions);
 
 -- ---------------------------------------------------------------------------
+-- B3  Command states only move forward.
+--     pending -> delivered | completed | failed ;  delivered -> completed | failed.
+--     completed, failed and expired never change again. Writing the same status again is allowed,
+--     so a phone that lost the reply to its acknowledgement can send it a second time.
+--     Expiry and revocation are done by internal functions, which are not subject to this check.
+-- ---------------------------------------------------------------------------
+create or replace function public.guard_command_update() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if (to_jsonb(new) - array['status', 'updated_at']) is distinct from (to_jsonb(old) - array['status', 'updated_at']) then
+    raise exception 'forbidden_column_change' using errcode = '42501';
+  end if;
+  if new.status is distinct from old.status
+     and not ((old.status = 'pending'   and new.status in ('delivered', 'completed', 'failed'))
+           or (old.status = 'delivered' and new.status in ('completed', 'failed'))) then
+    raise exception 'invalid_command_transition' using errcode = '22023';
+  end if;
+  return new;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- B4  A family's own helper for "is location sharing on for this child" is the only caller allowed to learn it.
+--     Same rule as _family_tz: a verified parent of the child's family, or that child's active phone.
+--     (Used by the location insert policy, which runs as the signed-in phone.)
+-- ---------------------------------------------------------------------------
+create or replace function public.child_location_enabled(cid uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select c.location_sharing_enabled from public.children c
+                    where c.id = cid
+                      and (public.is_family_staff(c.family_id)
+                           or exists (select 1 from public.devices d
+                                       where d.child_id = cid and d.auth_user_id = (select auth.uid()) and d.status = 'active'))), false);
+$$;
+
+-- ---------------------------------------------------------------------------
+-- B5  The device limit holds even when two phones are linked at the same moment.
+--     redeem_pairing_code counts seats and then inserts; two requests running together could both
+--     see a free seat. This trigger takes a lock per family, counts again and refuses the second one.
+--     It counts the same rows redeem_pairing_code counts and, like it, does not count the phone being replaced.
+-- ---------------------------------------------------------------------------
+create function public.guard_device_limit() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_max integer; v_used integer;
+begin
+  if new.status not in ('pending', 'active') then return new; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('guardian-flow-devices:' || new.family_id::text, 0));
+  select p.max_devices into v_max
+    from public.subscriptions s join public.subscription_plans p on p.id = s.plan_id
+   where s.family_id = new.family_id;
+  select count(*) into v_used from public.devices d
+   where d.family_id = new.family_id
+     and (d.status = 'active' or (d.status = 'pending' and d.pending_expires_at > now()))
+     and d.id is distinct from new.replaces_device_id;
+  if v_max is not null and v_used >= v_max then
+    raise exception 'device_limit_reached' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+create trigger a_guard_device_limit before insert on public.devices
+  for each row execute function public.guard_device_limit();
+
+-- ---------------------------------------------------------------------------
+-- B6  Pairing requests that were never confirmed are cleaned up.
+--     An unconfirmed request holds no seat after its 10 minutes, but its row and its anonymous
+--     sign-in account stayed forever. After one more day both are removed. Only anonymous accounts
+--     that belong to no family are deleted; a confirmed phone is never touched.
+-- ---------------------------------------------------------------------------
+create function public.purge_expired_pairings() returns integer
+language plpgsql security definer set search_path = '' as $$
+declare r record; n integer := 0;
+begin
+  for r in select d.id, d.auth_user_id from public.devices d
+            where d.status = 'pending' and d.pending_expires_at < now() - interval '1 day'
+            for update skip locked
+  loop
+    delete from public.devices where id = r.id;
+    if r.auth_user_id is not null
+       and not exists (select 1 from public.family_members m where m.user_id = r.auth_user_id)
+       and not exists (select 1 from public.devices o where o.auth_user_id = r.auth_user_id) then
+      delete from auth.users u where u.id = r.auth_user_id and u.is_anonymous;
+    end if;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+do $$ begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('guardian-flow-purge-pairings', '17 3 * * *', 'select public.purge_expired_pairings()');
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- Privileges (same pattern as 0006): internal functions stay internal.
 -- ---------------------------------------------------------------------------
 revoke all on function public.expire_stale_commands(), public._family_tz(uuid), public.guard_usage_row(),
   public.bump_on_family_timezone(), public.device_inventory_state(timestamptz, timestamptz), public.guard_installed_app(),
   public.submit_initial_inventory(jsonb, text), public.guard_app_rule_reserved(), public.clean_device_permissions(jsonb),
-  public.guard_device_permissions(), public.get_device_context(), public.app_effective_policy(uuid, text)
+  public.guard_device_permissions(), public.get_device_context(), public.app_effective_policy(uuid, text),
+  public.guard_device_limit(), public.purge_expired_pairings()
   from public, anon, authenticated;
 grant execute on function public.get_device_context(), public.app_effective_policy(uuid, text),
   public.submit_initial_inventory(jsonb, text) to authenticated;
 -- The lookup helpers are called from guard triggers that run as the signed-in user, so they must be executable.
--- They reveal only a timezone name or a state word for an id the caller already has.
+-- _family_tz() and child_location_enabled() answer only for the caller's own family or child (B2, B4);
+-- device_inventory_state() is a pure function of two timestamps.
 grant execute on function public._family_tz(uuid), public.device_inventory_state(timestamptz, timestamptz) to authenticated;
 -- bump_settings_version() and bump_child_settings_version() keep the privileges set in 0006
 -- (create or replace preserves them); expire_stale_commands() stays internal.
