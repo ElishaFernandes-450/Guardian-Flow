@@ -1718,20 +1718,45 @@ alter table public.children
 
 create or replace function public.bump_settings_version() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare cid uuid := coalesce(new.child_id, old.child_id);
-        fid uuid := coalesce(new.family_id, old.family_id);
+declare nf uuid; nc uuid; of uuid; oc uuid;
 begin
-  if cid is not null then
-    update public.children set settings_version = settings_version + 1, settings_changed_at = now() where id = cid;
-  else                                  -- a family-wide rule applies to every child in the family
-    update public.children set settings_version = settings_version + 1, settings_changed_at = now() where family_id = fid;
-  end if;
+  -- A rule can be aimed at one child (child_id set) or at every child in the family (child_id null). On an UPDATE the
+  -- target may change, so both the old target and the new target need the new version; each child is bumped once.
+  if tg_op <> 'DELETE' then nf := new.family_id; nc := new.child_id; end if;
+  if tg_op <> 'INSERT' then of := old.family_id; oc := old.child_id; end if;
+  update public.children set settings_version = settings_version + 1, settings_changed_at = now()
+   where (nf is not null and family_id = nf and (nc is null or id = nc))
+      or (of is not null and family_id = of and (oc is null or id = oc));
   return null;
 end $$;
+
+-- children also accepts INSERTs from signed-in users, so the same server-controlled columns are fixed at creation.
+create function public.pin_child_insert() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user = 'authenticated' then
+    new.settings_version := 1;
+    new.settings_changed_at := now();
+    new.created_at := now();
+    new.created_by := (select auth.uid());
+  end if;
+  return new;
+end $$;
+create trigger a_pin_child_insert before insert on public.children
+  for each row execute function public.pin_child_insert();
 
 create or replace function public.bump_child_settings_version() returns trigger
 language plpgsql set search_path = '' as $$
 begin
+  -- children has a table-level UPDATE grant, so signed-in users could write the server-controlled columns directly.
+  -- For them, pin those columns to their stored values; the server (functions, migrations, the SQL editor) is not pinned.
+  if current_user = 'authenticated' then
+    new.id := old.id;
+    new.settings_version := old.settings_version;
+    new.settings_changed_at := old.settings_changed_at;
+    new.created_at := old.created_at;
+    new.created_by := old.created_by;
+  end if;
   if (new.daily_limit_minutes is distinct from old.daily_limit_minutes
       or new.location_sharing_enabled is distinct from old.location_sharing_enabled
       or new.new_app_policy is distinct from old.new_app_policy) then
@@ -1792,6 +1817,9 @@ begin
        is distinct from (to_jsonb(old) - array['name', 'category', 'source', 'last_seen_at', 'uninstalled_at']) then
       raise exception 'forbidden_column_change' using errcode = '42501';
     end if;
+    -- Once the phone reports an app removed, it is no longer "present when supervision began": if it comes back it is a
+    -- new app and follows the child's new-app policy. Only this trigger can clear the flag; the phone cannot set it.
+    if new.uninstalled_at is not null and old.uninstalled_at is null then new.baseline := false; end if;
   end if;
   return new;
 end $$;
