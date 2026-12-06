@@ -4,7 +4,7 @@ Parental-control platform. Current status (see `docs/AUDIT_REPORT.md` for the ve
 
 | Part | Status |
 |---|---|
-| Supabase backend (`supabase/migrations`, 7 files; undo script in `supabase/rollback`) | Written; 348 database checks pass on a local PostgreSQL 16 (not yet applied to a live project) |
+| Supabase backend (`supabase/migrations`, 7 files; undo script in `supabase/rollback`) | Written; 410 database checks pass on a local PostgreSQL 16 (not yet applied to a live project) |
 | Parent web dashboard (`apps/web`, Next.js) | Written; builds; not yet connected to a live Supabase project |
 | Shared TypeScript logic (`packages/shared`) | Written; unit-tested |
 | Parent mobile app, child mobile app | **Not started** |
