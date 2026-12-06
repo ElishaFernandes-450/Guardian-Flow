@@ -3,6 +3,28 @@
 -- inventory records, install sources and uninstall marks, reserved-package list.
 -- Take a backup first (see the review document).
 begin;
+-- B6 / B5 / B4 / B3 (review findings): remove the additions and put back the 0002 versions of the two replaced functions
+do $$ begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule('guardian-flow-purge-pairings');
+  end if;
+end $$;
+drop function public.purge_expired_pairings();
+drop trigger a_guard_device_limit on public.devices;
+drop function public.guard_device_limit();
+create or replace function public.child_location_enabled(cid uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select c.location_sharing_enabled from public.children c where c.id = cid), false);
+$$;
+create or replace function public.guard_command_update() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if (to_jsonb(new) - array['status', 'updated_at']) is distinct from (to_jsonb(old) - array['status', 'updated_at']) then
+    raise exception 'forbidden_column_change' using errcode = '42501';
+  end if;
+  return new;
+end $$;
 -- A9
 drop trigger b_clean_device_permissions on public.devices;
 drop function public.guard_device_permissions(), public.clean_device_permissions(jsonb);
