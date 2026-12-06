@@ -343,3 +343,193 @@ begin
   perform t.fails(format('select public.submit_initial_inventory(%L::jsonb)', apps::text), 'S9 a handshake after the ten minutes is refused', '%inventory_window_closed%');
   perform t.logout();
 end $$;
+
+-- ============================ S10  B1: the permissions sanitizer works for signed-in users =====
+-- Review finding: guard_device_permissions() ran as the caller but the helper it calls is not executable by
+-- signed-in users, so any direct UPDATE on devices (a parent renaming a phone) failed with "permission denied".
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); pb uuid := (select v from t.fx where k='pb'); e1 uuid := (select v from t.fx where k='e1');
+  dev uuid := (select v from t.fx where k='dev1'); p jsonb;
+begin
+  perform t.login(pa);
+  perform t.ok(t.affected(format('update public.devices set name = %L where id = %L', 'Renamed phone', dev)) = 1, 'S10 a parent can rename a phone (this failed with permission denied before the fix)');
+  perform t.logout();
+  perform t.ok((select name from public.devices where id = dev) = 'Renamed phone', 'S10 the new name is stored');
+  perform t.login(pb);
+  perform t.ok(t.affected(format('update public.devices set name = %L where id = %L', 'Hijacked', dev)) = 0, 'S10 another family cannot rename the phone');
+  perform t.logout();
+  perform t.login(e1);
+  perform t.ok(t.affected(format('update public.devices set permissions = %L::jsonb where id = %L', '{"usage_access": true, "evil_key": true, "overlay": 1, "device_owner": "yes"}', dev)) = 1, 'S10 a phone can report its own permissions directly');
+  perform t.logout();
+  select permissions into p from public.devices where id = dev;
+  perform t.ok(p = '{"usage_access": true}'::jsonb, 'S10 direct updates are sanitized too (stored ' || p::text || ')');
+  perform t.login(e1);
+  perform public.device_heartbeat(70::smallint, '1.0', '15', 'Pixel', '{"accessibility": true, "bogus": true}'::jsonb, null, false);
+  perform t.logout();
+  select permissions into p from public.devices where id = dev;
+  perform t.ok(p = '{"accessibility": true}'::jsonb, 'S10 the heartbeat still stores sanitized permissions (stored ' || p::text || ')');
+  perform t.login(pa);
+  perform t.fails('select public.clean_device_permissions(''{}''::jsonb)', 'S10 the helper itself is still not callable by signed-in users', '%permission denied%');
+  perform t.logout();
+end $$;
+
+-- ============================ S11  B2: another family's timezone stays private ==================
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); pb uuid := (select v from t.fx where k='pb');
+  e1 uuid := (select v from t.fx where k='e1'); e2 uuid := (select v from t.fx where k='e2');
+  fa uuid := (select v from t.fx where k='fa'); fb uuid := (select v from t.fx where k='fb');
+  kid uuid := (select v from t.fx where k='kid'); dev uuid := (select v from t.fx where k='dev1');
+begin
+  update public.families set timezone = 'Etc/GMT-12' where id = fa;
+  update public.families set timezone = 'Asia/Kolkata' where id = fb;
+  perform t.login(pa);  perform t.ok(public._family_tz(fa) = 'Etc/GMT-12', 'S11 a parent reads their own family zone'); perform t.logout();
+  perform t.login(e1);  perform t.ok(public._family_tz(fa) = 'Etc/GMT-12', 'S11 a phone reads its own family zone');
+                        perform t.ok(public.get_device_context() ->> 'timezone' = 'Etc/GMT-12', 'S11 the phone still receives its zone in its settings'); perform t.logout();
+  perform t.login(pb);  perform t.ok(public._family_tz(fa) = 'UTC', 'S11 a parent of another family gets nothing real (got UTC, not the zone)');
+                        perform t.ok(public._family_tz(fb) = 'Asia/Kolkata', 'S11 and still reads their own'); perform t.logout();
+  perform t.login(e2);  perform t.ok(public._family_tz(fa) = 'UTC', 'S11 a phone of another family gets nothing real'); perform t.logout();
+  perform t.login_anon_role();
+  perform t.fails('select public._family_tz(''' || fa || ''')', 'S11 a signed-out visitor cannot call it', '%permission denied%');
+  perform t.logout();
+  perform t.ok(public._family_tz(gen_random_uuid()) = 'UTC', 'S11 an unknown family id looks the same as a family you may not see');
+  -- the usage guard (a trigger that uses the helper as the phone) still works for the phone's own family
+  perform t.login(e1);
+  perform t.ok(t.affected(format($q$insert into public.app_usage_daily (family_id, child_id, device_id, package_id, app_name, usage_date, seconds)
+                                    select %L, %L, %L, 'com.example.tz', 'TZ app', (now() at time zone 'Etc/GMT-12')::date, 5$q$, fa, kid, dev)) = 1,
+               'S11 a phone can still record usage (the date check uses the family zone)');
+  perform t.logout();
+end $$;
+
+-- ============================ S12  B3: command states only move forward ========================
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); e1 uuid := (select v from t.fx where k='e1'); e2 uuid := (select v from t.fx where k='e2');
+  fa uuid := (select v from t.fx where k='fa'); kid uuid := (select v from t.fx where k='kid'); dev uuid := (select v from t.fx where k='dev1');
+  c1 uuid; c2 uuid; c3 uuid; c4 uuid; c5 uuid;
+begin
+  perform t.login(pa);
+  insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, dev, 'unlock', pa) returning id into c1;
+  insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, dev, 'unlock', pa) returning id into c2;
+  insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, dev, 'unlock', pa) returning id into c3;
+  insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, dev, 'unlock', pa) returning id into c4;
+  insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, dev, 'unlock', pa) returning id into c5;
+  perform t.logout();
+  perform t.login(e1);
+  perform t.ok(t.affected(format('update public.device_commands set status = ''delivered'' where id = %L', c1)) = 1, 'S12 pending -> delivered is allowed');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''delivered'' where id = %L', c1)) = 1, 'S12 delivered -> delivered (the same word again) is allowed');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''completed'' where id = %L', c1)) = 1, 'S12 delivered -> completed is allowed');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''completed'' where id = %L', c1)) = 1, 'S12 completed -> completed (a repeated acknowledgement) is allowed');
+  perform t.fails(format('update public.device_commands set status = ''delivered'' where id = %L', c1), 'S12 a completed command cannot be reopened as delivered', '%invalid_command_transition%');
+  perform t.fails(format('update public.device_commands set status = ''failed'' where id = %L', c1), 'S12 a completed command cannot become failed', '%invalid_command_transition%');
+  perform t.fails(format('update public.device_commands set status = ''pending'' where id = %L', c1), 'S12 a completed command cannot go back to pending', '%invalid_command_transition%');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''completed'' where id = %L', c2)) = 1, 'S12 pending -> completed is allowed');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''failed'' where id = %L', c3)) = 1, 'S12 pending -> failed is allowed');
+  perform t.fails(format('update public.device_commands set status = ''completed'' where id = %L', c3), 'S12 a failed command cannot become completed', '%invalid_command_transition%');
+  perform t.fails(format('update public.device_commands set status = ''delivered'' where id = %L', c3), 'S12 a failed command cannot be reopened', '%invalid_command_transition%');
+  perform t.ok(t.affected(format('update public.device_commands set status = ''delivered'' where id = %L', c4)) = 1, 'S12 fixture: delivered');
+  perform t.fails(format('update public.device_commands set status = ''pending'' where id = %L', c4), 'S12 a delivered command cannot go back to pending', '%invalid_command_transition%');
+  perform t.logout();
+  perform t.ok((select status from public.device_commands where id = c1) = 'completed' and (select status from public.device_commands where id = c3) = 'failed', 'S12 the finished commands kept their final state');
+  -- expired stays frozen; the system itself can still expire and nobody else can write
+  perform t.set_cmd_times(c5, interval '3 hours', interval '170 minutes', 'delivered');
+  perform public.expire_stale_commands();
+  perform t.ok((select status from public.device_commands where id = c5) = 'expired', 'S12 the expiry job still expires an old delivered command');
+  perform t.login(e1);
+  perform t.ok(t.affected(format('update public.device_commands set status = ''completed'' where id = %L', c5)) = 0, 'S12 an expired command cannot be reopened');
+  perform t.logout();
+  perform t.login(e2);
+  perform t.ok(t.affected(format('update public.device_commands set status = ''failed'' where id = %L', c4)) = 0, 'S12 a phone of another family cannot touch the command');
+  perform t.logout();
+  perform t.login(pa);
+  perform t.ok(t.affected(format('update public.device_commands set status = ''failed'' where id = %L', c4)) = 0, 'S12 a parent cannot change a command state either');
+  perform t.logout();
+end $$;
+
+-- ============================ S13  B4: location-sharing flag is private to the family ==========
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); pb uuid := (select v from t.fx where k='pb');
+  e1 uuid := (select v from t.fx where k='e1'); e2 uuid := (select v from t.fx where k='e2');
+  fa uuid := (select v from t.fx where k='fa'); kid uuid := (select v from t.fx where k='kid'); dev uuid := (select v from t.fx where k='dev1');
+begin
+  update public.children set location_sharing_enabled = true where id = kid;
+  perform t.login(pa); perform t.ok(public.child_location_enabled(kid) is true, 'S13 a parent sees their own child''s location setting'); perform t.logout();
+  perform t.login(e1); perform t.ok(public.child_location_enabled(kid) is true, 'S13 the child''s phone sees it'); perform t.logout();
+  perform t.login(pb); perform t.ok(public.child_location_enabled(kid) is false, 'S13 a parent of another family learns nothing (false)'); perform t.logout();
+  perform t.login(e2); perform t.ok(public.child_location_enabled(kid) is false, 'S13 a phone of another family learns nothing (false)'); perform t.logout();
+  perform t.login_anon_role();
+  perform t.fails('select public.child_location_enabled(''' || kid || ''')', 'S13 a signed-out visitor cannot call it', '%permission denied%');
+  perform t.logout();
+  perform t.login(e1);
+  perform t.ok(t.affected(format('insert into public.locations (family_id, child_id, device_id, lat, lng) values (%L, %L, %L, 12.9, 77.6)', fa, kid, dev)) = 1, 'S13 the phone can still write a location while sharing is on');
+  perform t.logout();
+  update public.children set location_sharing_enabled = false where id = kid;
+  perform t.login(e1);
+  perform t.fails(format('insert into public.locations (family_id, child_id, device_id, lat, lng) values (%L, %L, %L, 12.9, 77.6)', fa, kid, dev), 'S13 and cannot once sharing is off', '%row-level security%');
+  perform t.logout();
+end $$;
+
+-- ============================ S14  B5: the device limit holds at the database level ============
+do $$
+declare pc uuid := '44444444-0000-0000-0000-00000000000c';
+  e5 uuid := '44444444-0000-0000-0000-0000000000e5'; e6 uuid := '44444444-0000-0000-0000-0000000000e6'; e7 uuid := '44444444-0000-0000-0000-0000000000e7';
+  fc uuid; kc uuid; d5 uuid; r jsonb; code text;
+begin
+  insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data) values (pc, 'rs-pc@example.com', now(), '{"display_name":"Cy"}');
+  insert into auth.users (id, is_anonymous) values (e5, true), (e6, true), (e7, true);
+  select family_id into fc from public.family_members where user_id = pc;
+  perform t.login(pc); insert into public.children (family_id, name) values (fc, 'KidC') returning id into kc; perform t.logout();
+  perform t.ok((select max_devices from public.subscription_plans p join public.subscriptions s on s.plan_id = p.id where s.family_id = fc) = 2, 'S14 fixture: the free plan allows two phones');
+  perform t.ok((t.pair(e5, pc, kc, 'C1', null, 'install-rs-e5-0123456789abcdef') ->> 'ok')::boolean, 'S14 first phone links');
+  perform t.ok((t.pair(e6, pc, kc, 'C2', null, 'install-rs-e6-0123456789abcdef') ->> 'ok')::boolean, 'S14 second phone links');
+  r := t.pair(e7, pc, kc, 'C3', null, 'install-rs-e7-0123456789abcdef');
+  perform t.ok(r ->> 'error' = 'device_limit_reached', 'S14 a third phone is refused by the normal request');
+  perform t.fails(format($q$insert into public.devices (family_id, child_id, auth_user_id, name, platform, status, pending_expires_at)
+                            values (%L, %L, %L, 'sneaky', 'android', 'pending', now() + interval '10 minutes')$q$, fc, kc, e7),
+                  'S14 a row inserted past the limit (as a racing request would) is refused by the trigger', '%device_limit_reached%');
+  select id into d5 from public.devices where auth_user_id = e5;
+  r := t.pair(e7, pc, kc, 'C3 replaces C1', d5, 'install-rs-e7-0123456789abcdef');
+  perform t.ok((r ->> 'ok')::boolean, 'S14 a phone that replaces an existing one is not counted twice');
+  perform t.ok((select count(*) from public.devices where family_id = fc and status = 'active') = 2 and (select count(*) from public.devices where family_id = fc and status = 'revoked') = 1, 'S14 after the replacement there are still two active phones and one removed');
+end $$;
+
+-- ============================ S15  B6: unconfirmed pairing requests are cleaned up ==============
+do $$
+declare pb uuid := (select v from t.fx where k='pb'); kidb uuid := (select v from t.fx where k='kidb'); fb uuid := (select v from t.fx where k='fb');
+  e8 uuid := '44444444-0000-0000-0000-0000000000e8'; e9 uuid := '44444444-0000-0000-0000-0000000000e9'; e10 uuid := '44444444-0000-0000-0000-0000000000f0';
+  code text; r jsonb; n integer;
+begin
+  insert into auth.users (id, is_anonymous) values (e8, true), (e9, true), (e10, true);
+  update public.subscriptions set plan_id = 'premium' where family_id = fb;
+  perform t.login(pb); select pairing_code into code from public.create_pairing_code(kidb); perform t.logout();
+  perform t.login(e8); r := public.redeem_pairing_code(code, 'Old request', 'android', 'P', '15', '1.0', 'install-rs-e8-0123456789abcdef'); perform t.logout();
+  perform t.ok((r ->> 'ok')::boolean, 'S15 fixture: an unconfirmed request exists');
+  perform t.login(pb); select pairing_code into code from public.create_pairing_code(kidb); perform t.logout();
+  perform t.login(e9); r := public.redeem_pairing_code(code, 'Fresh request', 'android', 'P', '15', '1.0', 'install-rs-e9-0123456789abcdef'); perform t.logout();
+  perform t.login(pb); select pairing_code into code from public.create_pairing_code(kidb); perform t.logout();
+  perform t.login(e10); r := public.redeem_pairing_code(code, 'Recently expired', 'android', 'P', '15', '1.0', 'install-rs-e10-0123456789abcdef'); perform t.logout();
+  update public.devices set pending_expires_at = now() - interval '2 days' where auth_user_id = e8;
+  update public.devices set pending_expires_at = now() - interval '1 hour' where auth_user_id = e10;
+  perform t.login(pb);
+  perform t.fails('select public.purge_expired_pairings()', 'S15 a signed-in user cannot run the cleanup', '%permission denied%');
+  perform t.logout();
+  n := public.purge_expired_pairings();
+  perform t.ok(n = 1, 'S15 exactly one old request was removed (' || n || ')');
+  perform t.ok(not exists (select 1 from public.devices where name = 'Old request') and not exists (select 1 from auth.users where id = e8), 'S15 the old request and its anonymous account are gone');
+  perform t.ok(exists (select 1 from public.devices where name = 'Fresh request') and exists (select 1 from auth.users where id = e9), 'S15 a fresh request is kept');
+  perform t.ok(exists (select 1 from public.devices where name = 'Recently expired') and exists (select 1 from auth.users where id = e10), 'S15 a request that expired less than a day ago is kept');
+  perform t.ok(exists (select 1 from public.devices where status = 'active') and exists (select 1 from auth.users where id = (select v from t.fx where k='e1')), 'S15 confirmed phones and their accounts are never touched');
+  perform t.ok(public.purge_expired_pairings() = 0, 'S15 running it again removes nothing');
+end $$;
+
+-- ============================ S16  install_id is a hint, never a way to touch another family ====
+do $$
+declare pb uuid := (select v from t.fx where k='pb'); kidb uuid := (select v from t.fx where k='kidb'); dev1 uuid := (select v from t.fx where k='dev1');
+  e11 uuid := '44444444-0000-0000-0000-0000000000f1'; e12 uuid := '44444444-0000-0000-0000-0000000000f2'; r jsonb; first_dev uuid;
+begin
+  insert into auth.users (id, is_anonymous) values (e11, true), (e12, true);
+  r := t.pair(e11, pb, kidb, 'Copycat', null, 'install-rs-e1-0123456789abcdef');   -- the same install id family A's phone uses
+  perform t.ok((r ->> 'ok')::boolean, 'S16 fixture: a phone of another family reports an install id already used elsewhere');
+  perform t.ok((select status from public.devices where id = dev1) = 'active' and exists (select 1 from auth.users where id = (select v from t.fx where k='e1')), 'S16 family A''s phone stays active: install ids are only compared inside one family and child');
+  select id into first_dev from public.devices where auth_user_id = e11;
+  r := t.pair(e12, pb, kidb, 'Reinstall', null, 'install-rs-e1-0123456789abcdef');   -- same family, same child, same install id = a reinstall
+  perform t.ok((r ->> 'ok')::boolean and (select status from public.devices where id = first_dev) = 'revoked', 'S16 inside one family and child the same install id replaces the older record (a reinstall)');
+end $$;
