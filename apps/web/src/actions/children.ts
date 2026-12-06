@@ -47,12 +47,23 @@ export async function setLocationSharingAction(id: string, enabled: boolean): Pr
   return data?.length ? ok(undefined, enabled ? 'Location sharing turned on.' : 'Location sharing turned off.') : fail(NOT_ALLOWED);
 }
 
-export async function createPairingCodeAction(childId: string): Promise<ActionResult<{ code: string; expiresAt: string }>> {
+/** replacesDeviceId is set when re-linking a phone that was reset or reinstalled: the old record is replaced once the new one is confirmed on the device. */
+export async function createPairingCodeAction(childId: string, replacesDeviceId?: string): Promise<ActionResult<{ code: string; expiresAt: string }>> {
   const a = await actionStaff(); if (!a || !uuid.safeParse(childId).success) return fail(NOT_ALLOWED);
-  const { data, error } = await a.supabase.rpc('create_pairing_code', { p_child_id: childId });
+  if (replacesDeviceId !== undefined && !uuid.safeParse(replacesDeviceId).success) return fail(NOT_ALLOWED);
+  const { data, error } = await a.supabase.rpc('create_pairing_code', { p_child_id: childId, p_replaces_device_id: replacesDeviceId ?? null });
   if (error) return fail(friendlyError(error));
   const row = (data as { pairing_code: string; code_expires_at: string }[])[0]!;
   return ok({ code: row.pairing_code, expiresAt: row.code_expires_at });
+}
+
+/** Cancels a link request that is still waiting for confirmation on the child's device (the database deletes the pending record and its temporary login). */
+export async function cancelPairingRequestAction(deviceId: string): Promise<ActionResult> {
+  const a = await actionStaff(); if (!a || !uuid.safeParse(deviceId).success) return fail(NOT_ALLOWED);
+  const { data: dev } = await a.supabase.from('devices').select('status').eq('id', deviceId).maybeSingle();
+  if (!dev || dev.status !== 'pending') return fail('That request is no longer waiting.');
+  const { error } = await a.supabase.rpc('revoke_device', { p_device_id: deviceId });
+  return error ? fail(friendlyError(error)) : ok(undefined, 'Link request cancelled.');
 }
 
 export async function renameDeviceAction(id: string, name: string): Promise<ActionResult> {
