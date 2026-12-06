@@ -1,23 +1,36 @@
 'use client';
-import { Battery, Lock, MoreHorizontal, Pencil, Plus, QrCode, Smartphone, Tablet, Trash2, Unlock, Unplug, MapPin } from 'lucide-react';
+import { Battery, Clock, Lock, Pencil, Plus, QrCode, RefreshCw, Smartphone, Tablet, Trash2, Unlock, Unplug, MapPin } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { addChildAction, createPairingCodeAction, deleteChildAction, renameDeviceAction, revokeDeviceAction, sendDeviceCommandAction, setLocationSharingAction, updateChildAction } from '@/actions/children';
+import { addChildAction, cancelPairingRequestAction, createPairingCodeAction, deleteChildAction, renameDeviceAction, revokeDeviceAction, sendDeviceCommandAction, setLocationSharingAction, updateChildAction } from '@/actions/children';
 import { Alert, Avatar, Badge, Button, Card, CardBody, ConfirmDialog, Dialog, EmptyState, Field, Input, Switch, Table, Td, Th, Tr } from '@/components/ui';
 import { useAction } from '@/lib/use-action';
 import { cn, formatDuration } from '@/lib/utils';
+import { pairingSecondsLeft, type InventoryState } from '@gf/shared/device-connection';
 import type { Child } from '@/lib/types';
 
 export interface DeviceView {
   id: string; child_id: string; name: string; platform: 'android' | 'ios'; model: string | null; os_version: string | null;
   app_version: string | null; battery_level: number | null; lastSeen: string; online: boolean; pendingCommand: 'lock' | 'unlock' | null;
+  /** 'pending' = the device has entered a code and must still confirm on its own screen. */
+  status: 'pending' | 'active'; pin: string | null; pendingExpiresAt: string | null; inventory: InventoryState | null;
 }
+interface PairTarget { child: ChildView; replaces: DeviceView | null }
 export interface ChildView extends Child { age: number | null; todaySeconds: number }
 
 const COLORS = ['#14b8a6', '#22d3ee', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#64748b'];
 
 export function ChildrenManager({ children, devices, isAdmin, childLimit }: { children: ChildView[]; devices: DeviceView[]; isAdmin: boolean; childLimit: { used: number; max: number | null } }) {
   const [editing, setEditing] = useState<ChildView | 'new' | null>(null);
-  const [pairing, setPairing] = useState<ChildView | null>(null);
+  const [pairing, setPairing] = useState<PairTarget | null>(null);
+  const router = useRouter();
+  const waiting = devices.some((d) => d.status === 'pending');
+  // While a request is waiting, or the code dialog is open, re-read the list so the parent sees the request appear and finish without reloading.
+  useEffect(() => {
+    if (!waiting && !pairing) return;
+    const t = setInterval(() => router.refresh(), 4000);
+    return () => clearInterval(t);
+  }, [waiting, pairing, router]);
   const [deleting, setDeleting] = useState<ChildView | null>(null);
   const atLimit = childLimit.max !== null && childLimit.used >= childLimit.max;
 
@@ -33,18 +46,18 @@ export function ChildrenManager({ children, devices, isAdmin, childLimit }: { ch
         <Card><EmptyState icon={Smartphone} title="No children yet" description="Create a profile for each child, then link their device with a one-time pairing code." action={<Button onClick={() => setEditing('new')}><Plus className="h-4 w-4" />Add your first child</Button>} /></Card>
       ) : (
         <div className="space-y-6">
-          {children.map((c) => <ChildCard key={c.id} child={c} devices={devices.filter((d) => d.child_id === c.id)} isAdmin={isAdmin} onEdit={() => setEditing(c)} onPair={() => setPairing(c)} onDelete={() => setDeleting(c)} />)}
+          {children.map((c) => <ChildCard key={c.id} child={c} devices={devices.filter((d) => d.child_id === c.id)} isAdmin={isAdmin} onEdit={() => setEditing(c)} onPair={(replaces) => setPairing({ child: c, replaces: replaces ?? null })} onDelete={() => setDeleting(c)} />)}
         </div>
       )}
 
       <ChildFormDialog value={editing} onClose={() => setEditing(null)} />
-      <PairDialog child={pairing} onClose={() => setPairing(null)} />
+      <PairDialog target={pairing} pending={pairing ? devices.filter((d) => d.child_id === pairing.child.id && d.status === 'pending') : []} onClose={() => setPairing(null)} />
       <DeleteChildDialog child={deleting} onClose={() => setDeleting(null)} />
     </>
   );
 }
 
-function ChildCard({ child, devices, isAdmin, onEdit, onPair, onDelete }: { child: ChildView; devices: DeviceView[]; isAdmin: boolean; onEdit: () => void; onPair: () => void; onDelete: () => void }) {
+function ChildCard({ child, devices, isAdmin, onEdit, onPair, onDelete }: { child: ChildView; devices: DeviceView[]; isAdmin: boolean; onEdit: () => void; onPair: (replaces?: DeviceView) => void; onDelete: () => void }) {
   const share = useAction(setLocationSharingAction, { success: undefined });
   return (
     <Card className="overflow-hidden animate-fade-up">
@@ -70,13 +83,14 @@ function ChildCard({ child, devices, isAdmin, onEdit, onPair, onDelete }: { chil
         <Switch label={`Location sharing for ${child.name}`} checked={child.location_sharing_enabled} disabled={share.pending} onCheckedChange={(v) => share.run(child.id, v)} />
       </CardBody>
       <div>
-        <div className="flex items-center justify-between px-5 pb-1 pt-4"><h3 className="text-sm font-semibold">Devices <span className="font-normal text-muted">({devices.length})</span></h3><Button size="sm" onClick={onPair}><QrCode className="h-3.5 w-3.5" />Link a device</Button></div>
-        {devices.length === 0 ? (
+        <div className="flex items-center justify-between px-5 pb-1 pt-4"><h3 className="text-sm font-semibold">Devices <span className="font-normal text-muted">({devices.filter((d) => d.status === 'active').length})</span></h3><Button size="sm" onClick={() => onPair()}><QrCode className="h-3.5 w-3.5" />Link a device</Button></div>
+        {devices.filter((d) => d.status === 'pending').map((d) => <PendingRequest key={d.id} device={d} childName={child.name} />)}
+        {devices.filter((d) => d.status === 'active').length === 0 ? (
           <p className="px-5 pb-5 pt-2 text-sm text-muted">No devices linked yet. Generate a pairing code and enter it in the Guardian Flow child app on {child.name}’s phone or tablet.</p>
         ) : (
           <Table>
             <thead><tr><Th>Device</Th><Th>Status</Th><Th>Battery</Th><Th>Last seen</Th><Th className="text-right">Actions</Th></tr></thead>
-            <tbody>{devices.map((d) => <DeviceRow key={d.id} device={d} />)}</tbody>
+            <tbody>{devices.filter((d) => d.status === 'active').map((d) => <DeviceRow key={d.id} device={d} onReconnect={() => onPair(d)} />)}</tbody>
           </Table>
         )}
       </div>
@@ -84,7 +98,7 @@ function ChildCard({ child, devices, isAdmin, onEdit, onPair, onDelete }: { chil
   );
 }
 
-function DeviceRow({ device }: { device: DeviceView }) {
+function DeviceRow({ device, onReconnect }: { device: DeviceView; onReconnect: () => void }) {
   const [rename, setRename] = useState(false);
   const [name, setName] = useState(device.name);
   const [unlink, setUnlink] = useState(false);
@@ -100,13 +114,14 @@ function DeviceRow({ device }: { device: DeviceView }) {
           <div className="min-w-0"><p className="truncate font-medium">{device.name}</p><p className="truncate text-xs text-muted">{device.platform === 'ios' ? 'iOS' : 'Android'}{device.os_version ? ` ${device.os_version}` : ''}{device.model ? ` · ${device.model}` : ''}</p></div>
         </div>
       </Td>
-      <Td><div className="flex flex-wrap gap-1.5"><Badge tone={device.online ? 'success' : 'neutral'}><span className={cn('h-1.5 w-1.5 rounded-full', device.online ? 'bg-success' : 'bg-muted')} />{device.online ? 'Online' : 'Offline'}</Badge>{device.pendingCommand && <Badge tone="warning">{device.pendingCommand === 'lock' ? 'Lock' : 'Unlock'} pending</Badge>}</div></Td>
+      <Td><div className="flex flex-wrap gap-1.5"><Badge tone={device.online ? 'success' : 'neutral'}><span className={cn('h-1.5 w-1.5 rounded-full', device.online ? 'bg-success' : 'bg-muted')} />{device.online ? 'Online' : 'Offline'}</Badge>{device.inventory === 'pending' && <Badge tone="info">Reading installed apps…</Badge>}{device.inventory === 'overdue' && <Badge tone="warning" title="The phone has not sent its list of installed apps. Until it does, apps already on the phone are treated as new.">App list missing</Badge>}{device.pendingCommand && <Badge tone="warning">{device.pendingCommand === 'lock' ? 'Lock' : 'Unlock'} pending</Badge>}</div></Td>
       <Td>{device.battery_level !== null ? <span className="inline-flex items-center gap-1.5 text-sm tabular-nums"><Battery className="h-4 w-4 text-muted" />{device.battery_level}%</span> : <span className="text-muted">—</span>}</Td>
       <Td className="whitespace-nowrap text-muted">{device.lastSeen}</Td>
       <Td>
         <div className="flex justify-end gap-1">
           <Button variant="ghost" size="icon" aria-label={`Lock ${device.name}`} title="Lock device" loading={cmd.pending} onClick={() => cmd.run(device.id, 'lock')}><Lock className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" aria-label={`Unlock ${device.name}`} title="Unlock device" onClick={() => cmd.run(device.id, 'unlock')}><Unlock className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" aria-label={`Reconnect ${device.name}`} title="Reconnect (phone was reset or the app was reinstalled)" onClick={onReconnect}><RefreshCw className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" aria-label={`Rename ${device.name}`} title="Rename" onClick={() => setRename(true)}><Pencil className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" aria-label={`Unlink ${device.name}`} title="Unlink device" className="text-danger" onClick={() => setUnlink(true)}><Unplug className="h-4 w-4" /></Button>
         </div>
@@ -166,32 +181,87 @@ function DeleteChildDialog({ child, onClose }: { child: ChildView | null; onClos
   );
 }
 
-function PairDialog({ child, onClose }: { child: ChildView | null; onClose: () => void }) {
+function Countdown({ expiresAt }: { expiresAt: string | null }) {
+  const [left, setLeft] = useState(() => pairingSecondsLeft(expiresAt));
+  useEffect(() => {
+    const tick = () => setLeft(pairingSecondsLeft(expiresAt));
+    tick(); const t = setInterval(tick, 1000); return () => clearInterval(t);
+  }, [expiresAt]);
+  return <span className={cn('tabular-nums', left === 0 && 'text-danger')}>{left === 0 ? 'expired' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`}</span>;
+}
+
+/** A device has entered the code and is waiting for the person holding it to confirm. The parent compares the PIN and can cancel; only the device can confirm. */
+function PendingRequest({ device, childName }: { device: DeviceView; childName: string }) {
+  const cancel = useAction(cancelPairingRequestAction);
+  return (
+    <div className="mx-5 mb-4 mt-2 rounded-2xl border border-warning/40 bg-warning/8 p-4" role="status">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-sm font-semibold"><Clock className="h-4 w-4 text-warning" />Waiting for confirmation on the device</p>
+          <p className="mt-1 text-sm text-muted">“{device.name}”{device.model ? ` (${device.model})` : ''} asked to link to {childName}. Ask whoever holds it to tap <strong>Confirm</strong> on its screen. <Countdown expiresAt={device.pendingExpiresAt} /></p>
+        </div>
+        <div className="text-center">
+          <p className="font-mono text-3xl font-semibold tracking-[0.3em] tabular-nums" aria-label={`PIN ${device.pin ?? ''}`}>{device.pin ?? '••••'}</p>
+          <p className="text-xs text-muted">must match the device</p>
+        </div>
+      </div>
+      <div className="mt-3 flex justify-end"><Button variant="outline" size="sm" loading={cancel.pending} onClick={() => cancel.run(device.id)}>Cancel request</Button></div>
+    </div>
+  );
+}
+
+function PairDialog({ target, pending, onClose }: { target: PairTarget | null; pending: DeviceView[]; onClose: () => void }) {
+  const child = target?.child ?? null;
+  const replaces = target?.replaces ?? null;
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [left, setLeft] = useState(0);
   const gen = useAction(createPairingCodeAction, { silent: true, refresh: false, onSuccess: (d) => d && setCode(d) });
-  useEffect(() => { setCode(null); if (child) gen.run(child.id); }, [child]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCode(null); if (child) gen.run(child.id, replaces?.id); }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!code) return;
-    const tick = () => setLeft(Math.max(0, Math.floor((new Date(code.expiresAt).getTime() - Date.now()) / 1000)));
+    const tick = () => setLeft(pairingSecondsLeft(code.expiresAt));
     tick(); const t = setInterval(tick, 1000); return () => clearInterval(t);
   }, [code]);
   const shown = code ? `${code.code.slice(0, 5)}-${code.code.slice(5)}` : '';
+  const request = pending[0] ?? null;
   return (
-    <Dialog open={!!child} onClose={onClose} title={`Link a device to ${child?.name}`} description="Enter this one-time code in the Guardian Flow child app on the device.">
+    <Dialog open={!!child} onClose={onClose} title={replaces ? `Reconnect ${replaces.name}` : `Link a device to ${child?.name}`}
+      description={request ? 'A device has used the code. Finish on the device.' : 'Enter this one-time code in the Guardian Flow child app on the device.'}>
       <div className="space-y-4 text-center">
-        <div className="rounded-2xl border border-dashed border-primary/40 bg-gradient-to-br from-primary/8 to-accent/8 px-4 py-7">
-          {code ? <p className="select-all font-mono text-[34px] font-semibold tracking-[0.18em] tabular-nums sm:text-4xl" aria-live="polite">{shown}</p> : <p className="text-muted">Generating…</p>}
-          {code && <p className={cn('mt-2 text-sm', left === 0 ? 'text-danger' : 'text-muted')}>{left === 0 ? 'Expired — generate a new code.' : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</p>}
+        {request ? (
+          <>
+            <div className="rounded-2xl border border-warning/40 bg-warning/8 px-4 py-6">
+              <p className="text-sm text-muted">“{request.name}” is asking to link. The device shows a 4-digit PIN; it must match:</p>
+              <p className="mt-2 font-mono text-5xl font-semibold tracking-[0.3em] tabular-nums" aria-live="polite">{request.pin ?? '••••'}</p>
+              <p className="mt-2 text-sm text-muted">Then tap <strong>Confirm</strong> on the device. <Countdown expiresAt={request.pendingExpiresAt} /></p>
+            </div>
+            <p className="text-left text-sm text-muted">If the PIN is different, or you do not recognise the device, cancel the request.</p>
+          </>
+        ) : (
+          <>
+            <div className="rounded-2xl border border-dashed border-primary/40 bg-gradient-to-br from-primary/8 to-accent/8 px-4 py-7">
+              {code ? <p className="select-all font-mono text-[34px] font-semibold tracking-[0.18em] tabular-nums sm:text-4xl" aria-live="polite">{shown}</p> : <p className="text-muted">Generating…</p>}
+              {code && <p className={cn('mt-2 text-sm', left === 0 ? 'text-danger' : 'text-muted')}>{left === 0 ? 'Expired — generate a new code.' : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</p>}
+            </div>
+            <ul className="space-y-1 text-left text-sm text-muted">
+              <li>• The code works once and expires after 15 minutes.</li>
+              <li>• After the code is entered, the device shows a PIN and asks the person holding it to confirm. Nothing is linked until they do.</li>
+              <li>• Generating a new code cancels any earlier unused one.</li>
+              {replaces && <li>• This replaces “{replaces.name}” once the new device is confirmed.</li>}
+            </ul>
+            <Alert tone="info" title="The child app is required">Linking happens inside the Guardian Flow child app on the device. That app is not available yet, so a code cannot be used today.</Alert>
+          </>
+        )}
+        <div className="flex justify-end gap-2">
+          {request ? <CancelInDialog id={request.id} /> : <Button variant="outline" loading={gen.pending} onClick={() => child && gen.run(child.id, replaces?.id)}>New code</Button>}
+          <Button onClick={onClose}>Done</Button>
         </div>
-        <ul className="space-y-1 text-left text-sm text-muted">
-          <li>• The code works once and expires after 15 minutes.</li>
-          <li>• Generating a new code cancels any earlier unused one.</li>
-          <li>• Only link devices you own or manage for this child.</li>
-        </ul>
-        <Alert tone="info" title="The child app is required">Linking happens inside the Guardian Flow child app. Until it is installed on the device, the code cannot be used.</Alert>
-        <div className="flex justify-end gap-2"><Button variant="outline" loading={gen.pending} onClick={() => child && gen.run(child.id)}>New code</Button><Button onClick={onClose}>Done</Button></div>
       </div>
     </Dialog>
   );
+}
+
+function CancelInDialog({ id }: { id: string }) {
+  const cancel = useAction(cancelPairingRequestAction);
+  return <Button variant="outline" loading={cancel.pending} onClick={() => cancel.run(id)}>Cancel request</Button>;
 }
