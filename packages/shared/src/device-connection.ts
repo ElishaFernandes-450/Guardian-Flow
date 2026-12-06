@@ -82,3 +82,24 @@ export function deniedPermissions(perms: Record<string, unknown> | null | undefi
   if (!perms) return [];
   return Object.entries(perms).filter(([, v]) => v === false).map(([k]) => PERMISSION_LABELS[k] ?? k);
 }
+
+/** After a device is confirmed it has this long to send its initial app list (same value as the database). */
+export const INVENTORY_WINDOW_MS = 10 * 60_000;
+export type InventoryState = 'pending' | 'complete' | 'overdue';
+
+/** Mirrors public.device_inventory_state(): complete once finalised, otherwise pending for 10 minutes after confirmation, then overdue. */
+export function deriveInventoryState(confirmedIso: string | null, finalizedIso: string | null, now: number = Date.now()): InventoryState {
+  if (finalizedIso) return 'complete';
+  if (!confirmedIso) return 'pending';
+  const confirmed = new Date(confirmedIso).getTime();
+  if (Number.isNaN(confirmed)) return 'pending';
+  return now <= confirmed + INVENTORY_WINDOW_MS ? 'pending' : 'overdue';
+}
+
+/** Seconds left on a pending pairing request (0 once expired or if the time is missing/invalid). */
+export function pairingSecondsLeft(expiresIso: string | null, now: number = Date.now()): number {
+  if (!expiresIso) return 0;
+  const t = new Date(expiresIso).getTime();
+  if (Number.isNaN(t)) return 0;
+  return Math.max(0, Math.floor((t - now) / 1000));
+}
