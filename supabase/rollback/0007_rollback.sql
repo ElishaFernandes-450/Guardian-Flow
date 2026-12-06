@@ -44,6 +44,8 @@ alter table public.devices drop column inventory_finalized_at, drop column inven
 create policy apps_delete on public.installed_apps for delete to authenticated using (public.is_active_device(device_id, family_id, child_id));
 grant delete on public.installed_apps to authenticated;
 -- A3 / A8 / A10 : restore the 0006 versions of the two bump functions
+drop trigger a_pin_child_insert on public.children;
+drop function public.pin_child_insert();
 drop trigger z_bump_family_tz on public.families;
 drop function public.bump_on_family_timezone();
 create or replace function public.bump_settings_version() returns trigger
