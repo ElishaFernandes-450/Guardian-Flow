@@ -1,0 +1,61 @@
+# PROPOSAL ONLY - not yet in the repository. Manual trigger, read-only token, no secrets, no hosted Supabase.
+name: PostgreSQL 17.12 verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read            # the only permission requested; nothing can write to the repo or its settings
+
+concurrency:
+  group: pg17-verify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.12                 # exact tag; the script also checks server_version == 17.12
+        env:
+          POSTGRES_PASSWORD: throwaway-ci-only    # not a secret: the container lives only for this job
+        ports:
+          - 127.0.0.1:5432:5432                   # bound to the runner's loopback only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: throwaway-ci-only
+    steps:
+      - name: Check out the repository (read-only, no stored credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag verified against github.com/actions/checkout)
+        with:
+          persist-credentials: false
+
+      - name: Install psql client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Verify migrations 0001-0007 and tests on PostgreSQL 17.12
+        run: bash supabase/tests/pg17-verify.sh .
+
+      - name: Show result in the job summary
+        if: always()
+        run: |
+          { echo '```'; cat pg-verify-out/RESULT.txt 2>/dev/null || echo "no RESULT.txt produced"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs and checksums
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag verified against github.com/actions/upload-artifact)
+        with:
+          name: pg17-verify-${{ github.run_id }}-${{ github.run_attempt }}
+          path: pg-verify-out/
+          if-no-files-found: warn
+          retention-days: 30
