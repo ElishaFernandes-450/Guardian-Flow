@@ -49,7 +49,7 @@ That is all: the code reads exactly these three. Locally, put them in `apps/web/
 
 ## 5. Verify the database security
 SQL Editor → new query → paste `supabase/verify.sql` → Run. **All 16 rows must show `ok = true`.** It checks: RLS on every table, a policy on every table (except `pairing_attempts`, which is deliberately closed to everyone), signed-out visitors have no table or function access, internal functions are not callable, every privileged function pins its `search_path`, plans seeded, sign-up trigger present, realtime tables published.
-I ran this file against a fresh PostgreSQL 16 copy: 16/16 true, and the full test suite (410 assertions: four suites plus a two-session race test) passes on a database built from the migrations. **This is not yet proof about your hosted project** — that is what running `verify.sql` there is for.
+I ran this file against a fresh PostgreSQL 16 copy: 16/16 true, and the full test suite (484 assertions: four suites plus a two-session race test) passes on a database built from the migrations. PostgreSQL 17 has not been verified yet. **This is not yet proof about your hosted project** — that is what running `verify.sql` there is for.
 Also open dashboard → **Advisors → Security**. Expected, intentional notices: functions marked "SECURITY DEFINER" (they are the server-side logic, each limited to signed-in users and checked inside). Anything about a table without RLS is **not** expected — tell me.
 
 ### How access is protected (summary of the 56 policies)

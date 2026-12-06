@@ -31,7 +31,7 @@ Legend: **G** = goes to GitHub · **S** = used by Supabase · **C** = used by th
 | `supabase/verify.sql` | Read-only safety check, 16 rows, all must be `ok = true` | yes | **run after the migrations** |
 | `supabase/rollback/0007_rollback.sql` | Undo script for 0007 only. Not a migration, not included in `apply_all.sql`. Loses data that only 0007 stored. Back up first | yes | only if you ever need to undo 0007 |
 | `supabase/tests/00_supabase_stub.sql` | Test helper that **imitates** Supabase on a local test database. It creates roles and schemas. **Never run it on your real Supabase project.** | yes | **NO — never** |
-| `supabase/tests/01_security_tests.sql`, `02_device_connection_tests.sql`, `03_web_write_paths.sql`, `04_restriction_tests.sql` | The four test suites (407 checks). They run on a local PostgreSQL copy, not on Supabase | yes | **NO — never** |
+| `supabase/tests/01_security_tests.sql`, `02_device_connection_tests.sql`, `03_web_write_paths.sql`, `04_restriction_tests.sql` | The four test suites (474 checks; the two-session race test adds 10 more). They run on a local PostgreSQL copy, not on Supabase | yes | **NO — never** |
 | `supabase/tests/run.sh`, `supabase/tests/05_concurrency_race.sh` | Builds a scratch database, runs the four suites, then a two-session race test (3 more checks) | yes | no |
 
 Supabase configuration: there is **no `supabase/config.toml`** in the project, so the Supabase CLI and Supabase's GitHub integration are not set up. The SQL Editor is the supported path.
