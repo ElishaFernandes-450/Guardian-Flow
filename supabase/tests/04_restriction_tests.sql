@@ -1,6 +1,28 @@
--- Regression tests for audit findings A1-A9. Runs after 01 and 02 (needs schema t and t.pair).
--- S1-S5 are the five required tests; S6-S8 cover A5, A8 and A9 so every fix has a proof.
+-- Regression tests for the app-restriction audit: findings A1-A9 (S1-S9), B1-B6 (S10-S15), install-id scope (S16),
+-- baseline uninstall/reinstall (S17), settings-version scope on web-filter rule changes (S18) and the parent's
+-- write access to the children table (S19).
+--
+-- DEPENDS ON: the complete schema through migration 0007 (0001-0007 applied in order), the stub from
+-- 00_supabase_stub.sql when run outside Supabase, and the harness created by 01_security_tests.sql (schema t: t.login,
+-- t.logout, t.ok, t.fails, t.n, t.affected) and 02_device_connection_tests.sql (t.pair). run.sh runs them in that order.
+--
+-- ISOLATION: runs only in a disposable database that already contains schema t. It uses fixed fixture ids and its own
+-- tables, so it runs ONCE per database (run.sh rebuilds the database every time); a second run fails at the guard below
+-- instead of half-running. Never run it against a hosted Supabase project.
 set client_min_messages = notice;
+
+do $$
+begin
+  if to_regprocedure('t.login(uuid)') is null or to_regprocedure('t.pair(uuid,uuid,uuid,text,uuid,text)') is null then
+    raise exception 'FAIL: test harness missing: run 01_security_tests.sql and 02_device_connection_tests.sql first (use run.sh)';
+  end if;
+  if to_regprocedure('public.guard_installed_app()') is null then
+    raise exception 'FAIL: migration 0007 is not applied';
+  end if;
+  if to_regclass('t.fx') is not null then
+    raise exception 'FAIL: this suite already ran in this database; it must run once per database (use a fresh one)';
+  end if;
+end $$;
 
 create table t.fx (k text primary key, v uuid);
 
@@ -532,4 +554,271 @@ begin
   select id into first_dev from public.devices where auth_user_id = e11;
   r := t.pair(e12, pb, kidb, 'Reinstall', null, 'install-rs-e1-0123456789abcdef');   -- same family, same child, same install id = a reinstall
   perform t.ok((r ->> 'ok')::boolean and (select status from public.devices where id = first_dev) = 'revoked', 'S16 inside one family and child the same install id replaces the older record (a reinstall)');
+end $$;
+
+-- ============================ S17  an app removed and installed again is no longer "present at pairing" ====
+-- Self-contained: its own phone and its own handshake (family B), so it does not depend on S6 and S6 does not depend on it.
+do $$
+declare pb uuid := (select v from t.fx where k='pb'); fb uuid := (select v from t.fx where k='fb'); kidb uuid := (select v from t.fx where k='kidb');
+  e13 uuid := '44444444-0000-0000-0000-0000000000f3'; r jsonb; dev uuid;
+begin
+  insert into auth.users (id, is_anonymous) values (e13, true);
+  r := t.pair(e13, pb, kidb, 'S17 phone', null, 'install-rs-s17-0123456789abcdef');
+  perform t.ok((r ->> 'ok')::boolean, 'S17 fixture: a phone is paired and confirmed');
+  select id into dev from public.devices where auth_user_id = e13;
+  perform t.login(pb); update public.children set new_app_policy = 'require_approval' where id = kidb; perform t.logout();
+
+  perform t.login(e13);
+  r := public.submit_initial_inventory('[{"package_id":"com.s17.base","name":"Base app"},{"package_id":"com.s17.keep","name":"Kept app"}]'::jsonb, md5('com.s17.base,com.s17.keep'));
+  perform t.logout();
+  perform t.ok((r ->> 'ok')::boolean and (r ->> 'count')::int = 2, 'S17 fixture: the handshake is accepted');
+
+  -- state 0: present at pairing
+  perform t.login(pb);
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'allow_unreviewed', 'S17 [present at pairing] the baseline app is allowed but flagged (allow_unreviewed)');
+  perform t.logout();
+  perform t.ok((select baseline and uninstalled_at is null from public.installed_apps where device_id = dev and package_id = 'com.s17.base'), 'S17 [present at pairing] it is recorded as baseline and installed');
+
+  -- state 1: the phone reports it removed
+  perform t.login(e13);
+  perform t.ok(t.affected(format('update public.installed_apps set uninstalled_at = now() where device_id = %L and package_id = %L', dev, 'com.s17.base')) = 1, 'S17 the phone reports the app removed');
+  perform t.logout();
+  perform t.ok((select not baseline and uninstalled_at is not null from public.installed_apps where device_id = dev and package_id = 'com.s17.base'), 'S17 [removed] the record stays, marked removed, and is no longer baseline');
+  perform t.login(pb);
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'pending_approval', 'S17 [removed] the policy is now the child''s new-app policy (pending_approval)');
+  perform t.logout();
+
+  -- state 2: it is installed again
+  perform t.login(e13);
+  perform t.ok(t.affected(format('update public.installed_apps set uninstalled_at = null, last_seen_at = now() where device_id = %L and package_id = %L', dev, 'com.s17.base')) = 1, 'S17 the phone reports the app installed again');
+  perform t.logout();
+  perform t.ok((select not baseline and uninstalled_at is null from public.installed_apps where device_id = dev and package_id = 'com.s17.base'), 'S17 [reinstalled] the app is installed again and still not baseline');
+  perform t.login(pb);
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'pending_approval', 'S17 [reinstalled] baseline treatment is not restored: pending_approval');
+  perform t.logout();
+
+  -- the phone (and a parent) cannot put the flag back
+  perform t.login(e13);
+  perform t.fails(format('update public.installed_apps set baseline = true where device_id = %L and package_id = %L', dev, 'com.s17.base'), 'S17 the phone cannot set baseline directly', '%forbidden_column_change%');
+  perform t.fails(format('update public.installed_apps set baseline = true, uninstalled_at = null where device_id = %L and package_id = %L', dev, 'com.s17.base'), 'S17 the phone cannot set baseline together with another allowed change', '%forbidden_column_change%');
+  perform t.logout();
+  perform t.login(pb);
+  perform t.ok(t.affected(format('update public.installed_apps set baseline = true where device_id = %L and package_id = %L', dev, 'com.s17.base')) = 0
+               and not (select baseline from public.installed_apps where device_id = dev and package_id = 'com.s17.base'), 'S17 a parent cannot set baseline either (the row is not writable by a parent)');
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'pending_approval', 'S17 [after the refused attempts] the policy is unchanged: pending_approval');
+
+  -- from here the app follows the child's policy and the parent's explicit rule, like any new app
+  update public.children set new_app_policy = 'allow' where id = kidb;
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'allow_unreviewed', 'S17 under allow-new-apps the reinstalled app is allow_unreviewed because of the policy, not the baseline');
+  update public.children set new_app_policy = 'block_installs' where id = kidb;
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'blocked_install', 'S17 under block-installs the reinstalled app is refused (a baseline app would have been allowed)');
+  update public.children set new_app_policy = 'require_approval' where id = kidb;
+  insert into public.app_rules (family_id, child_id, package_id, app_name, rule) values (fb, kidb, 'com.s17.base', 'Base app', 'allow');
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'allow', 'S17 an explicit parent rule still wins');
+  delete from public.app_rules where child_id = kidb and package_id = 'com.s17.base';
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.base') = 'pending_approval', 'S17 without the rule it is pending_approval again');
+  perform t.ok(public.app_effective_policy(kidb, 'com.s17.keep') = 'allow_unreviewed', 'S17 a baseline app that was never removed keeps its treatment');
+  perform t.logout();
+
+  -- a removal that is then only re-reported (a second update that leaves uninstalled_at set) changes nothing further
+  perform t.login(e13);
+  perform t.ok(t.affected(format('update public.installed_apps set last_seen_at = now() where device_id = %L and package_id = %L', dev, 'com.s17.keep')) = 1, 'S17 an ordinary heartbeat update of the kept app works');
+  perform t.logout();
+  perform t.ok((select baseline from public.installed_apps where device_id = dev and package_id = 'com.s17.keep'), 'S17 the kept app is still baseline after an ordinary update');
+end $$;
+
+-- ============================ S18  moving a web-filter rule between "whole family" and "one child" ====
+-- Family B has three children here (premium plan since S15); family A's child must never change. Every transition is
+-- checked for the exact change per child: +1 for an affected child (so never +2), +0 for any other child.
+create table t.vsnap (k text primary key, child uuid not null, v bigint not null);
+create function t.snap(p_k text, p_child uuid) returns void language sql as $$
+  insert into t.vsnap select p_k, p_child, settings_version from public.children where id = p_child
+  on conflict (k) do update set v = excluded.v, child = excluded.child; $$;
+create function t.delta(p_k text) returns bigint language sql as $$
+  select c.settings_version - s.v from t.vsnap s join public.children c on c.id = s.child where s.k = p_k; $$;
+
+do $$
+declare pb uuid := (select v from t.fx where k='pb'); fb uuid := (select v from t.fx where k='fb');
+  kid uuid := (select v from t.fx where k='kid'); b1 uuid := (select v from t.fx where k='kidb'); b2 uuid; b3 uuid; wid uuid;
+begin
+  perform t.ok((select p.max_children from public.subscriptions s join public.subscription_plans p on p.id = s.plan_id where s.family_id = fb) >= 3, 'S18 fixture: family B''s plan allows three children');
+  perform t.login(pb);
+  insert into public.children (family_id, name) values (fb, 'B two') returning id into b2;
+  insert into public.children (family_id, name) values (fb, 'B three') returning id into b3;
+  insert into public.web_filter_rules (family_id, child_id, domain, action) values (fb, null, 'retarget.example.org', 'block') returning id into wid;
+  perform t.logout();
+
+  -- 1. whole family -> one child
+  perform t.snap('a1', b1); perform t.snap('a2', b2); perform t.snap('a3', b3); perform t.snap('ax', kid);
+  perform t.login(pb); update public.web_filter_rules set child_id = b1 where id = wid; perform t.logout();
+  perform t.ok(t.delta('a1') = 1, 'S18 family-wide to child-specific: the child who keeps the rule goes up by exactly one (' || t.delta('a1') || ')');
+  perform t.ok(t.delta('a2') = 1, 'S18 family-wide to child-specific: a sibling who loses the rule goes up by exactly one (' || t.delta('a2') || ')');
+  perform t.ok(t.delta('a3') = 1, 'S18 family-wide to child-specific: the other sibling who loses it goes up by exactly one (' || t.delta('a3') || ')');
+  perform t.ok(t.delta('ax') = 0, 'S18 family-wide to child-specific: another family''s child is unchanged');
+
+  -- 2. one child -> whole family
+  perform t.snap('b1', b1); perform t.snap('b2', b2); perform t.snap('b3', b3); perform t.snap('bx', kid);
+  perform t.login(pb); update public.web_filter_rules set child_id = null where id = wid; perform t.logout();
+  perform t.ok(t.delta('b1') = 1, 'S18 child-specific to family-wide: the child who had the rule goes up by exactly one (' || t.delta('b1') || ')');
+  perform t.ok(t.delta('b2') = 1, 'S18 child-specific to family-wide: a sibling who now gets the rule goes up by exactly one (' || t.delta('b2') || ')');
+  perform t.ok(t.delta('b3') = 1, 'S18 child-specific to family-wide: the other sibling goes up by exactly one (' || t.delta('b3') || ')');
+  perform t.ok(t.delta('bx') = 0, 'S18 child-specific to family-wide: another family''s child is unchanged');
+
+  -- 3. one child -> a different child
+  perform t.login(pb); update public.web_filter_rules set child_id = b1 where id = wid; perform t.logout();
+  perform t.snap('c1', b1); perform t.snap('c2', b2); perform t.snap('c3', b3); perform t.snap('cx', kid);
+  perform t.login(pb); update public.web_filter_rules set child_id = b2 where id = wid; perform t.logout();
+  perform t.ok(t.delta('c1') = 1 and t.delta('c2') = 1, 'S18 child to a different child: both go up by exactly one (' || t.delta('c1') || ', ' || t.delta('c2') || ')');
+  perform t.ok(t.delta('c3') = 0 and t.delta('cx') = 0, 'S18 child to a different child: an unrelated sibling and another family are unchanged');
+
+  -- 4. an update that does not move the rule still bumps once, and a rule edit on one child touches only that child
+  perform t.snap('d1', b1); perform t.snap('d2', b2); perform t.snap('d3', b3); perform t.snap('dx', kid);
+  perform t.login(pb); update public.web_filter_rules set action = 'allow' where id = wid; perform t.logout();
+  perform t.ok(t.delta('d2') = 1 and t.delta('d1') = 0 and t.delta('d3') = 0 and t.delta('dx') = 0, 'S18 changing the action of a child-specific rule bumps that child once and nobody else');
+
+  -- 5. insert and delete of a family-wide rule: every child of the family once, nobody else
+  perform t.snap('e1', b1); perform t.snap('e2', b2); perform t.snap('e3', b3); perform t.snap('ex', kid);
+  perform t.login(pb); insert into public.web_filter_rules (family_id, child_id, domain, action) values (fb, null, 'second.example.org', 'block'); perform t.logout();
+  perform t.ok(t.delta('e1') = 1 and t.delta('e2') = 1 and t.delta('e3') = 1 and t.delta('ex') = 0, 'S18 adding a family-wide rule bumps each child of the family exactly once');
+  perform t.snap('f1', b1); perform t.snap('f2', b2); perform t.snap('f3', b3); perform t.snap('fx', kid);
+  perform t.login(pb); delete from public.web_filter_rules where domain = 'second.example.org' and family_id = fb; perform t.logout();
+  perform t.ok(t.delta('f1') = 1 and t.delta('f2') = 1 and t.delta('f3') = 1 and t.delta('fx') = 0, 'S18 removing a family-wide rule bumps each child of the family exactly once');
+
+  -- clean up what this section added
+  perform t.login(pb); delete from public.web_filter_rules where id = wid; perform t.logout();
+  delete from public.children where id in (b2, b3);
+  perform t.ok(not exists (select 1 from public.children where id in (b2, b3)) and not exists (select 1 from public.web_filter_rules where family_id = fb), 'S18 the section''s extra children and rules are removed again');
+end $$;
+
+-- ============================ S19  the parent's write access to children: new_app_policy yes, protected columns no ====
+-- children has a TABLE-level UPDATE grant for signed-in users (0002), not column-level grants, so the protection of
+-- the server-controlled columns is done by triggers. This section tests what a parent can actually do.
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); pb uuid := (select v from t.fx where k='pb'); e13 uuid := '44444444-0000-0000-0000-0000000000f3';
+  kidb uuid := (select v from t.fx where k='kidb'); fa uuid := (select v from t.fx where k='fa'); fb uuid := (select v from t.fx where k='fb');
+  v0 bigint; at0 timestamptz; cr0 timestamptz; cb0 uuid; n bigint;
+begin
+  select settings_version, settings_changed_at, created_at, created_by into v0, at0, cr0, cb0 from public.children where id = kidb;
+
+  perform t.login(pb);
+  perform t.ok(t.affected(format('update public.children set new_app_policy = ''block_installs'' where id = %L', kidb)) = 1, 'S19 a parent can change the new-app policy of their own child');
+  perform t.ok((select new_app_policy from public.children where id = kidb) = 'block_installs' and (select settings_version from public.children where id = kidb) = v0 + 1, 'S19 the change is stored and raises the version by exactly one');
+  perform t.fails(format('update public.children set new_app_policy = ''anything'' where id = %L', kidb), 'S19 a value outside the three policies is refused', '%check constraint%');
+  perform t.ok(t.affected(format('update public.children set name = ''Renamed'' where id = %L', kidb)) = 1 and (select settings_version from public.children where id = kidb) = v0 + 1, 'S19 an ordinary edit (name) still works and does not bump the version');
+  perform t.ok(t.affected(format('update public.children set name = %L where id = %L', 'KidB', kidb)) = 1, 'S19 the name is put back');
+
+  -- server-controlled columns: the statement may run, but the stored values must not move
+  perform t.ok(t.affected(format('update public.children set settings_version = 0, settings_changed_at = now() - interval ''9 days'', created_at = now() - interval ''9 years'', created_by = null where id = %L', kidb)) = 1, 'S19 a parent''s attempt to write server-controlled columns is processed');
+  perform t.ok((select settings_version from public.children where id = kidb) = v0 + 1, 'S19 settings_version cannot be set or lowered by a parent (still ' || v0 + 1 || ')');
+  perform t.ok((select settings_changed_at from public.children where id = kidb) >= at0, 'S19 settings_changed_at cannot be moved back by a parent');
+  perform t.ok((select created_at from public.children where id = kidb) = cr0 and (select created_by is not distinct from cb0 from public.children where id = kidb), 'S19 created_at and created_by cannot be rewritten by a parent');
+  perform t.fails(format('update public.children set family_id = %L where id = %L', fa, kidb), 'S19 a parent cannot move a child to another family', '%');
+  perform t.ok(t.affected(format('update public.children set id = gen_random_uuid() where id = %L', kidb)) = 1 and exists (select 1 from public.children where id = kidb), 'S19 a parent cannot change a child''s id (the stored id stays)');
+  update public.children set new_app_policy = 'require_approval' where id = kidb;
+  perform t.logout();
+
+  -- who else may not change it
+  perform t.login(pa);
+  perform t.ok(t.affected(format('update public.children set new_app_policy = ''allow'' where id = %L', kidb)) = 0, 'S19 a parent of another family cannot change it (no row is visible to update)');
+  perform t.logout();
+  perform t.login(e13);
+  perform t.ok(t.affected(format('update public.children set new_app_policy = ''allow'' where id = %L', kidb)) = 0, 'S19 the child''s own phone cannot change it');
+  perform t.ok(t.affected(format('update public.children set settings_version = 1 where id = %L', kidb)) = 0, 'S19 the child''s own phone cannot write the version either');
+  perform t.logout();
+  perform t.login_anon_role();
+  perform t.fails(format('update public.children set new_app_policy = ''allow'' where id = %L', kidb), 'S19 the anonymous role has no write access to children', '%permission denied%');
+  perform t.logout();
+  perform t.ok((select new_app_policy from public.children where id = kidb) = 'require_approval', 'S19 the policy ends where it started');
+end $$;
+
+-- ---- creating a child: server-controlled columns are fixed at insert for signed-in users, not for the server ----
+do $$
+declare pa uuid := (select v from t.fx where k='pa'); pb uuid := (select v from t.fx where k='pb'); fb uuid := (select v from t.fx where k='fb');
+  cid uuid; r record; old_ts constant timestamptz := '2020-01-01 00:00:00+00';
+begin
+  -- normal creation exactly as the web app does it (created_by is the parent's own id)
+  perform t.login(pb);
+  insert into public.children (family_id, name, color, daily_limit_minutes, created_by) values (fb, 'S19 normal', '#3b82f6', 120, pb) returning id into cid;
+  perform t.logout();
+  select * into r from public.children where id = cid;
+  perform t.ok(r.name = 'S19 normal' and r.color = '#3b82f6' and r.daily_limit_minutes = 120 and r.family_id = fb, 'S19 insert: a normal child creation keeps every ordinary field as sent');
+  perform t.ok(r.settings_version = 1 and r.created_by = pb and r.created_at > now() - interval '1 minute' and r.settings_changed_at > now() - interval '1 minute', 'S19 insert: a normal creation gets version 1, the parent as creator and the server''s time');
+  delete from public.children where id = cid;
+
+  -- creation that leaves created_by out: the database fills in the signed-in parent
+  perform t.login(pb);
+  insert into public.children (family_id, name) values (fb, 'S19 no creator') returning id into cid;
+  perform t.logout();
+  perform t.ok((select created_by from public.children where id = cid) = pb, 'S19 insert: created_by is filled with the signed-in parent when the client leaves it out');
+  delete from public.children where id = cid;
+
+  -- each protected column forged on its own
+  perform t.login(pb);
+  insert into public.children (family_id, name, settings_version) values (fb, 'S19 forged version', 424242) returning id into cid;
+  perform t.logout();
+  perform t.ok((select settings_version from public.children where id = cid) = 1, 'S19 insert: a forged settings_version is replaced by 1');
+  delete from public.children where id = cid;
+
+  perform t.login(pb);
+  insert into public.children (family_id, name, created_at) values (fb, 'S19 forged created_at', now() - interval '9 years') returning id into cid;
+  perform t.logout();
+  perform t.ok((select created_at from public.children where id = cid) > now() - interval '1 minute', 'S19 insert: a back-dated created_at is replaced by the server''s time');
+  delete from public.children where id = cid;
+
+  perform t.login(pb);
+  insert into public.children (family_id, name, created_by) values (fb, 'S19 forged creator', pa) returning id into cid;
+  perform t.logout();
+  perform t.ok((select created_by from public.children where id = cid) = pb, 'S19 insert: a created_by naming another user is replaced by the signed-in parent');
+  delete from public.children where id = cid;
+
+  perform t.login(pb);
+  insert into public.children (family_id, name, created_by) values (fb, 'S19 null creator', null) returning id into cid;
+  perform t.logout();
+  perform t.ok((select created_by from public.children where id = cid) = pb, 'S19 insert: created_by sent as null is also replaced by the signed-in parent');
+  delete from public.children where id = cid;
+
+  perform t.login(pb);
+  insert into public.children (family_id, name, settings_changed_at) values (fb, 'S19 forged changed_at', now() - interval '9 years') returning id into cid;
+  perform t.logout();
+  perform t.ok((select settings_changed_at from public.children where id = cid) > now() - interval '1 minute', 'S19 insert: a back-dated settings_changed_at is replaced by the server''s time');
+  delete from public.children where id = cid;
+
+  -- all forged together
+  perform t.login(pb);
+  insert into public.children (family_id, name, settings_version, settings_changed_at, created_at, created_by)
+    values (fb, 'S19 all forged', 424242, now() - interval '9 years', now() - interval '9 years', pa) returning id into cid;
+  perform t.logout();
+  select * into r from public.children where id = cid;
+  perform t.ok(r.settings_version = 1 and r.created_by = pb and r.created_at > now() - interval '1 minute' and r.settings_changed_at > now() - interval '1 minute', 'S19 insert: all four forged together are all replaced');
+  delete from public.children where id = cid;
+
+  -- a parent of another family still cannot create a child here at all
+  perform t.login(pa);
+  perform t.fails(format('insert into public.children (family_id, name) values (%L, %L)', fb, 'S19 intruder'), 'S19 insert: another family''s parent cannot create a child in this family', '%row-level security%');
+  perform t.logout();
+  perform t.login_anon_role();
+  perform t.fails(format('insert into public.children (family_id, name) values (%L, %L)', fb, 'S19 anon'), 'S19 insert: the anonymous role cannot create a child', '%permission denied%');
+  perform t.logout();
+
+  -- trusted server-side creation (migrations, the SQL editor, the service key) keeps exactly the values it sends
+  insert into public.children (family_id, name, settings_version, settings_changed_at, created_at, created_by) values (fb, 'S19 trusted postgres', 77, old_ts, old_ts, pa) returning id into cid;
+  select * into r from public.children where id = cid;
+  perform t.ok(r.settings_version = 77 and r.settings_changed_at = old_ts and r.created_at = old_ts and r.created_by = pa, 'S19 insert: a postgres (server-side) insert keeps the values it sends, e.g. for imports');
+  delete from public.children where id = cid;
+
+  execute 'set local role service_role';
+  insert into public.children (family_id, name, settings_version, settings_changed_at, created_at, created_by) values (fb, 'S19 trusted service_role', 88, old_ts, old_ts, pa) returning id into cid;
+  execute 'reset role';
+  select * into r from public.children where id = cid;
+  perform t.ok(r.settings_version = 88 and r.settings_changed_at = old_ts and r.created_at = old_ts and r.created_by = pa, 'S19 insert: a service_role insert keeps the values it sends');
+  delete from public.children where id = cid;
+
+  execute 'set local role service_role';
+  insert into public.children (family_id, name) values (fb, 'S19 trusted defaults') returning id into cid;
+  execute 'reset role';
+  select * into r from public.children where id = cid;
+  perform t.ok(r.settings_version = 1 and r.created_by is null and r.created_at > now() - interval '1 minute', 'S19 insert: a service_role insert that sends nothing gets the column defaults (no creator is invented)');
+  delete from public.children where id = cid;
+
+  perform t.ok(not exists (select 1 from public.children where name like 'S19 %'), 'S19 insert: the section''s test children are all removed again');
 end $$;

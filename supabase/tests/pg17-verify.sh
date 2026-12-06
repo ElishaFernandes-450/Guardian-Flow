@@ -49,8 +49,8 @@ step(){ local name="$1"; shift; say ""; say "=== $name"; "$@"; local rc=$?; say 
 # 1+2. test stub, migrations 0001-0007 in order, SQL suites 01-04, race test 05 (all inside run.sh)
 step "run.sh (stub, migrations 0001-0007, suites 01-05)" bash -c "GF_TEST_DB='$DB_MAIN' bash supabase/tests/run.sh > '$OUT/run-sh-output.txt' 2>&1"
 P=$(grep -c '^PASS' "$OUT/run-sh-output.txt"); F=$(grep -c '^FAIL' "$OUT/run-sh-output.txt")
-say "PASS lines: $P   FAIL lines: $F   (expected 410 / 0)"
-{ [ "$F" -eq 0 ] && [ "$P" -eq 410 ]; } || { say "MISMATCH: counts differ from expected 410/0"; FAILS=$((FAILS+1)); }
+say "PASS lines: $P   FAIL lines: $F   (expected 484 / 0)"
+{ [ "$F" -eq 0 ] && [ "$P" -eq 484 ]; } || { say "MISMATCH: counts differ from expected 484/0"; FAILS=$((FAILS+1)); }
 for b in "ALL SECURITY TESTS PASSED" "DEVICE CONNECTION TESTS PASSED" "WEB WRITE-PATH TESTS PASSED"; do
   grep -q "$b" "$OUT/run-sh-output.txt" && say "banner ok: $b" || { say "MISSING banner: $b"; FAILS=$((FAILS+1)); }; done
 grep -E "PASS: race:|FAIL: race:" "$OUT/run-sh-output.txt" | tee -a "$R"
