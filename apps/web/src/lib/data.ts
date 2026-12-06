@@ -13,9 +13,9 @@ export async function getChildren(supabase: Supa) {
   const { data } = await supabase.from('children').select('*').order('created_at');
   return (data ?? []) as Child[];
 }
-export async function getDevices(supabase: Supa, includeRevoked = false) {
+export async function getDevices(supabase: Supa, opts: { includeRevoked?: boolean; includePending?: boolean } = {}) {
   let q = supabase.from('devices').select('*').order('linked_at', { ascending: false });
-  if (!includeRevoked) q = q.eq('status', 'active');
+  if (!opts.includeRevoked) q = q.in('status', opts.includePending ? ['active', 'pending'] : ['active']);
   const { data } = await q;
   return (data ?? []) as Device[];
 }
