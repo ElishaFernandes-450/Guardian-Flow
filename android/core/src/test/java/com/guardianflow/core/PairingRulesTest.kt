@@ -31,7 +31,8 @@ class PairingRulesTest {
         assertFalse(PairingRules.isValidCode("ABCDE1234"))
         assertFalse(PairingRules.isValidCode("ABCDE123456"))
         assertFalse(PairingRules.isValidCode("ABCDEU1234")) // U is not in the alphabet
-        assertFalse(PairingRules.isValidCode("ABCDE!2345x"))
+        assertFalse(PairingRules.isValidCode("ABCDE!2345")) // symbols are dropped, leaving 9 symbols
+        assertTrue(PairingRules.isValidCode("ABCDE!23456")) // the database also drops symbols, so this is 10 symbols
     }
 
     @Test fun prettyCodeSplitsInTheMiddle() {
