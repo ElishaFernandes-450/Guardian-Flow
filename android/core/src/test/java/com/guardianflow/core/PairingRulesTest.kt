@@ -60,13 +60,6 @@ class PairingRulesTest {
         assertFalse(PairingRules.isValidPin("12a456"))
     }
 
-    @Test fun randomDemoValuesAreWellFormed() {
-        repeat(200) {
-            assertTrue(PairingRules.isValidPin(PairingRules.randomDemoPin()))
-            assertTrue(PairingRules.isValidCode(PairingRules.randomDemoCode()))
-        }
-    }
-
     @Test fun countdownFormat() {
         assertEquals("15:00", PairingRules.formatCountdown(900))
         assertEquals("0:05", PairingRules.formatCountdown(5))

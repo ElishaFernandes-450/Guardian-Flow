@@ -12,7 +12,12 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.2.0-demo"
+        versionName = "0.3.0"
+        // Public values (the anon key is protected by the database's row-level security). Never a secret key.
+        fun cfg(name: String): String =
+            ((project.findProperty(name) as String?) ?: System.getenv(name) ?: "").replace("\"", "").replace("\\", "").trim()
+        buildConfigField("String", "SUPABASE_URL", "\"${cfg("SUPABASE_URL")}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${cfg("SUPABASE_ANON_KEY")}\"")
     }
     buildTypes {
         release {
@@ -21,6 +26,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"

@@ -47,13 +47,6 @@ object PairingRules {
 
     fun isValidPin(pin: String): Boolean = pin.length == PIN_LENGTH && pin.all { it in '0'..'9' }
 
-    /** Demo only: a random 6-digit PIN from the system's secure random generator. */
-    fun randomDemoPin(random: SecureRandom = SecureRandom()): String =
-        (0 until PIN_LENGTH).joinToString("") { random.nextInt(10).toString() }
-
-    fun randomDemoCode(random: SecureRandom = SecureRandom()): String =
-        (0 until CODE_LENGTH).joinToString("") { ALPHABET[random.nextInt(ALPHABET.length)].toString() }
-
     /** "14:59" style countdown. Never negative. */
     fun formatCountdown(secondsLeft: Int): String {
         val s = secondsLeft.coerceAtLeast(0)

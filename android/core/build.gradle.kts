@@ -34,6 +34,7 @@ dependencies {
     api("androidx.compose.material:material-icons-core")
     api("androidx.activity:activity-compose:1.9.0")
     api("androidx.core:core-ktx:1.13.1")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
 }

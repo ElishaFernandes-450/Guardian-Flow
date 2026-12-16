@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.guardianflow.core.net.PrefsSessionStore
+import com.guardianflow.core.net.SupabaseClient
+import com.guardianflow.core.net.SupabaseConfig
 import com.guardianflow.core.theme.GfTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,7 +19,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
-        val prefs = getSharedPreferences("gf_parent_demo", Context.MODE_PRIVATE)
-        setContent { GfTheme { ParentApp(prefs) } }
+        val prefs = getSharedPreferences("gf_parent", Context.MODE_PRIVATE)
+        val cfg = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
+        val client = SupabaseClient(cfg, PrefsSessionStore(this, "gf_parent_session"))
+        val host = cfg.baseUrl.removePrefix("https://").substringBefore("/").ifEmpty { "not set" }
+        setContent { GfTheme { ParentApp(prefs, ParentRepo(client), host) } }
     }
 }

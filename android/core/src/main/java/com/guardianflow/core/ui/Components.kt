@@ -147,24 +147,7 @@ fun IconBadge(icon: ImageVector, tone: Tone = Tone.Info, size: androidx.compose.
 }
 
 /** Always-visible strip that tells people this build uses pretend data. */
-@Composable
-fun DemoBanner(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(GfColors.WarnSoft)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "DEMO MODE – pretend data only. Not connected to any real family.",
-            color = GfColors.Warn,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
+
 
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {

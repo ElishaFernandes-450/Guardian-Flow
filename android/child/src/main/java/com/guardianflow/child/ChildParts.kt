@@ -1,0 +1,245 @@
+package com.guardianflow.child
+
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.guardianflow.core.pairing.PairingRules
+import com.guardianflow.core.perm.Perm
+import com.guardianflow.core.perm.PermissionChecks
+import com.guardianflow.core.theme.GfColors
+import com.guardianflow.core.ui.GfCard
+import com.guardianflow.core.ui.GfLogo
+import com.guardianflow.core.ui.GfScreen
+import com.guardianflow.core.ui.GfTextButton
+import com.guardianflow.core.ui.IconBadge
+import com.guardianflow.core.ui.InfoRow
+import com.guardianflow.core.ui.PrimaryButton
+import com.guardianflow.core.ui.ScreenTitle
+import com.guardianflow.core.ui.SecondaryButton
+import com.guardianflow.core.ui.StatusPill
+import com.guardianflow.core.ui.StepDots
+import com.guardianflow.core.ui.Tone
+
+
+// ───────────────────────── Welcome ─────────────────────────
+
+private data class WelcomePage(val icon: ImageVector, val title: String, val body: String, val bullets: List<String>)
+
+@Composable
+internal fun WelcomeScreen(onDone: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(0) }
+    val pages = listOf(
+        WelcomePage(
+            Icons.Filled.Face, "Hi! Welcome to Guardian Flow Kids",
+            "A friendly helper that works with your parent to keep screen time balanced and safe.",
+            listOf("Helps you and your family agree on screen time", "Tells you when something needs attention", "You can always see what is going on"),
+        ),
+        WelcomePage(
+            Icons.Filled.Info, "No secrets about what is shared",
+            "We want you to know exactly what your parent can see.",
+            listOf(
+                "How long apps are used today",
+                "Whether this app's switches are on or off",
+                "This app does not ask to read your messages, photos or passwords",
+            ),
+        ),
+        WelcomePage(
+            Icons.Filled.Phone, "Let's connect with your parent",
+            "Your parent must say yes before this phone is linked. It only takes a minute.",
+            listOf("Ask your parent to open Guardian Flow on their phone", "They tap \"Add a child\" to show a picture (QR) and a short code", "You scan it, and they approve on their phone"),
+        ),
+    )
+    val p = pages[page]
+    Column(
+        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(14.dp))
+            if (page == 0) GfLogo(168.dp) else IconBadge(p.icon, Tone.Info, 84.dp)
+            Spacer(Modifier.height(22.dp))
+            Text(p.title, style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text(p.body, style = MaterialTheme.typography.bodyLarge, color = GfColors.Muted, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            GfCard {
+                p.bullets.forEachIndexed { i, b ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon16()
+                        Spacer(Modifier.size(10.dp))
+                        Text(b, style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+                    }
+                    if (i != p.bullets.lastIndex) Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        StepDots(pages.size, page)
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton(if (page == pages.lastIndex) "Let's connect" else "Next", onClick = {
+            if (page == pages.lastIndex) onDone() else page += 1
+        })
+        if (page > 0) GfTextButton("Back", onClick = { page -= 1 })
+    }
+}
+
+@Composable
+private fun Icon16() {
+    androidx.compose.material3.Icon(
+        Icons.Filled.CheckCircle, contentDescription = null, tint = GfColors.Teal, modifier = Modifier.size(20.dp)
+    )
+}
+
+
+// ───────────────────────── Permission wizard ─────────────────────────
+
+private fun permIcon(p: Perm): ImageVector = when (p) {
+    Perm.NOTIFICATIONS -> Icons.Filled.Notifications
+    Perm.USAGE_ACCESS -> Icons.Filled.Info
+    Perm.OVERLAY -> Icons.Filled.Phone
+    Perm.BATTERY -> Icons.Filled.Build
+    Perm.DEVICE_ADMIN -> Icons.Filled.Lock
+}
+
+@Composable
+internal fun PermissionsScreen(
+    adminReceiver: ComponentName,
+    resumeTick: Int,
+    requestNotifications: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    // Re-read the switches every time the app comes back to the screen.
+    val state = remember(resumeTick) { Perm.values().associateWith { PermissionChecks.isGranted(context, it, adminReceiver) } }
+    val requiredLeft = Perm.values().count { it.required && state[it] != true }
+
+    Column(
+        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Spacer(Modifier.height(6.dp))
+        ScreenTitle("Let's switch on a few things", "Each one opens an Android settings page. Turn it on, then come back here.")
+        if (requiredLeft > 0) {
+            GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
+                Text("Android says \"restricted\" or \"denied\"?", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Because this app was installed from a file, Android may block some switches at first. There is a simple fix.",
+                    style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
+                )
+                GfTextButton("Show me the fix", onClick = { showHelp = true })
+            }
+        }
+        Perm.values().forEach { p ->
+            val on = state[p] == true
+            GfCard {
+                InfoRow(
+                    permIcon(p), p.title + if (p.required) "" else " (optional)", p.why,
+                    tone = if (on) Tone.Good else Tone.Info,
+                    trailing = { StatusPill(if (on) "On" else "Off", if (on) Tone.Good else Tone.Warn) },
+                )
+                if (!on) {
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton("Turn on", onClick = {
+                        if (p == Perm.NOTIFICATIONS) {
+                            requestNotifications()
+                        } else {
+                            try {
+                                context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
+                            } catch (e: ActivityNotFoundException) {
+                                Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        PrimaryButton(if (requiredLeft == 0) "All set – continue" else "Continue later", onClick = onDone)
+    }
+
+    if (showHelp) {
+        AlertDialog(
+            onDismissRequest = { showHelp = false },
+            title = { Text("Allow restricted settings") },
+            text = {
+                Text(
+                    "1. Tap \"Open app info\" below.\n" +
+                        "2. Tap the three dots (⋮) at the top right.\n" +
+                        "3. Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.\n" +
+                        "4. Come back here and try the switch again.\n\n" +
+                        "If you do not see the three dots, switch the permission once first so Android shows them."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showHelp = false
+                    context.startActivity(PermissionChecks.appInfoIntent(context))
+                }) { Text("Open app info") }
+            },
+            dismissButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } },
+        )
+    }
+}
+

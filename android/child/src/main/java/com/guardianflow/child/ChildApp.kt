@@ -5,12 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,34 +20,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -61,11 +65,11 @@ import androidx.compose.ui.unit.sp
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.guardianflow.core.net.ApiResult
 import com.guardianflow.core.pairing.PairingRules
 import com.guardianflow.core.perm.Perm
 import com.guardianflow.core.perm.PermissionChecks
 import com.guardianflow.core.theme.GfColors
-import com.guardianflow.core.ui.DemoBanner
 import com.guardianflow.core.ui.GfCard
 import com.guardianflow.core.ui.GfLogo
 import com.guardianflow.core.ui.GfScreen
@@ -78,162 +82,112 @@ import com.guardianflow.core.ui.SecondaryButton
 import com.guardianflow.core.ui.StatusPill
 import com.guardianflow.core.ui.StepDots
 import com.guardianflow.core.ui.Tone
+import java.time.Duration
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private enum class Stage { Welcome, Join, Waiting, Permissions, Home }
+private enum class Stage { Welcome, Join, Waiting, Consent, Permissions, Home }
 
 @Composable
 fun ChildApp(
-    prefs: SharedPreferences,
+    deps: ChildDeps.Deps,
     adminReceiver: ComponentName,
     resumeTick: Int,
     requestNotifications: () -> Unit,
 ) {
     val context = LocalContext.current
-    var stage by rememberSaveable {
-        mutableStateOf(
-            when {
-                !prefs.getBoolean("welcomed", false) -> Stage.Welcome
-                !prefs.getBoolean("paired", false) -> Stage.Join
-                else -> Stage.Home
-            }
-        )
+    val prefs = deps.prefs
+    val repo = deps.repo
+    val scope = rememberCoroutineScope()
+
+    fun startStage(): Stage = when {
+        !prefs.getBoolean("welcomed", false) -> Stage.Welcome
+        prefs.getBoolean("linked", false) && deps.client.hasSession -> Stage.Home
+        prefs.getString("pending_device", null) != null && deps.client.hasSession -> Stage.Waiting
+        else -> Stage.Join
     }
-    var demoPin by rememberSaveable { mutableStateOf("") }
+
+    var stage by rememberSaveable { mutableStateOf(startStage()) }
     var preview by rememberSaveable { mutableStateOf(-1) }
+    var notice by rememberSaveable { mutableStateOf(prefs.getString("notice", null)) }
 
-    // Keep the background check running once the phone is "paired" (demo).
-    if (prefs.getBoolean("paired", false)) PermissionWatcher.schedule(context)
+    if (prefs.getBoolean("linked", false)) PermissionWatcher.schedule(context)
 
-    Column(Modifier.fillMaxSize().background(GfColors.Bg)) {
-        DemoBanner()
-        Box(Modifier.weight(1f)) {
-            when (stage) {
-                Stage.Welcome -> WelcomeScreen(onDone = {
-                    prefs.edit().putBoolean("welcomed", true).apply()
-                    stage = Stage.Join
-                })
-                Stage.Join -> JoinScreen(onCodeAccepted = {
-                    demoPin = PairingRules.randomDemoPin()
-                    stage = Stage.Waiting
-                })
-                Stage.Waiting -> WaitingScreen(
-                    pin = demoPin,
-                    onDemoApproved = {
-                        prefs.edit().putBoolean("paired", true).apply()
-                        PermissionWatcher.schedule(context)
-                        stage = Stage.Permissions
-                    },
-                    onCancel = { stage = Stage.Join },
-                )
-                Stage.Permissions -> PermissionsScreen(
-                    adminReceiver = adminReceiver,
-                    resumeTick = resumeTick,
-                    requestNotifications = requestNotifications,
-                    onDone = { stage = Stage.Home },
-                )
-                Stage.Home -> HomeScreen(
-                    adminReceiver = adminReceiver,
-                    resumeTick = resumeTick,
-                    onFixPermissions = { stage = Stage.Permissions },
-                    onPreview = { preview = it },
-                    onResetDemo = {
-                        prefs.edit().clear().apply()
-                        PermissionWatcher.cancel(context)
-                        stage = Stage.Welcome
-                    },
-                )
-            }
-            if (preview >= 0) LockPreview(preview) { preview = -1 }
+    // Sign-out/unlink can happen in the background; notice it when the app comes back.
+    LaunchedEffect(resumeTick) {
+        if (stage == Stage.Home) {
+            val o = Sync.run(context)
+            if (o == SyncOutcome.Unlinked) { notice = prefs.getString("notice", null); stage = Stage.Join }
         }
+    }
+
+    Box(Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding()) {
+        when (stage) {
+            Stage.Welcome -> WelcomeScreen(onDone = {
+                prefs.edit().putBoolean("welcomed", true).apply()
+                stage = Stage.Join
+            })
+            Stage.Join -> JoinScreen(deps, notice, onRedeemed = { r ->
+                prefs.edit().remove("notice").putString("pending_device", r.deviceId).putString("pending_pin", r.pin)
+                    .putLong("pending_exp", r.expiresAtMs).putString("pending_child", r.childName).putString("pending_family", r.familyName).apply()
+                notice = null
+                stage = Stage.Waiting
+            })
+            Stage.Waiting -> WaitingScreen(
+                deps,
+                onApproved = { stage = Stage.Consent },
+                onBack = { notice = prefs.getString("notice", null); stage = Stage.Join },
+            )
+            Stage.Consent -> ConsentScreen(
+                deps,
+                onLinked = { stage = Stage.Permissions },
+                onBack = { stage = Stage.Join },
+            )
+            Stage.Permissions -> PermissionsScreen(
+                adminReceiver = adminReceiver, resumeTick = resumeTick,
+                requestNotifications = requestNotifications, onDone = { stage = Stage.Home },
+            )
+            Stage.Home -> HomeScreen(
+                prefs = prefs, adminReceiver = adminReceiver, resumeTick = resumeTick,
+                onFixPermissions = { stage = Stage.Permissions }, onPreview = { preview = it },
+                onSyncNow = { scope.launch {
+                    val o = Sync.run(context)
+                    if (o == SyncOutcome.Unlinked) { notice = prefs.getString("notice", null); stage = Stage.Join }
+                } },
+            )
+        }
+        if (preview >= 0) LockPreview(preview) { preview = -1 }
     }
 }
 
-// ───────────────────────── Welcome ─────────────────────────
-
-private data class WelcomePage(val icon: ImageVector, val title: String, val body: String, val bullets: List<String>)
-
-@Composable
-private fun WelcomeScreen(onDone: () -> Unit) {
-    var page by rememberSaveable { mutableStateOf(0) }
-    val pages = listOf(
-        WelcomePage(
-            Icons.Filled.Face, "Hi! Welcome to Guardian Flow Kids",
-            "A friendly helper that works with your parent to keep screen time balanced and safe.",
-            listOf("Helps you and your family agree on screen time", "Tells you when something needs attention", "You can always see what is going on"),
-        ),
-        WelcomePage(
-            Icons.Filled.Info, "No secrets about what is shared",
-            "We want you to know exactly what your parent can see.",
-            listOf(
-                "How long apps are used today",
-                "Whether this app's switches are on or off",
-                "This app does not ask to read your messages, photos or passwords",
-            ),
-        ),
-        WelcomePage(
-            Icons.Filled.Phone, "Let's connect with your parent",
-            "Your parent must say yes before this phone is linked. It only takes a minute.",
-            listOf("Ask your parent to open Guardian Flow on their phone", "They tap \"Add a child\" to show a picture (QR) and a short code", "You scan it, and they approve on their phone"),
-        ),
-    )
-    val p = pages[page]
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(14.dp))
-            if (page == 0) GfLogo(168.dp) else IconBadge(p.icon, Tone.Info, 84.dp)
-            Spacer(Modifier.height(22.dp))
-            Text(p.title, style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(10.dp))
-            Text(p.body, style = MaterialTheme.typography.bodyLarge, color = GfColors.Muted, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(20.dp))
-            GfCard {
-                p.bullets.forEachIndexed { i, b ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Icon16()
-                        Spacer(Modifier.size(10.dp))
-                        Text(b, style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
-                    }
-                    if (i != p.bullets.lastIndex) Spacer(Modifier.height(10.dp))
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        StepDots(pages.size, page)
-        Spacer(Modifier.height(14.dp))
-        PrimaryButton(if (page == pages.lastIndex) "Let's connect" else "Next", onClick = {
-            if (page == pages.lastIndex) onDone() else page += 1
-        })
-        if (page > 0) GfTextButton("Back", onClick = { page -= 1 })
-    }
-}
-
-@Composable
-private fun Icon16() {
-    androidx.compose.material3.Icon(
-        Icons.Filled.CheckCircle, contentDescription = null, tint = GfColors.Teal, modifier = Modifier.size(20.dp)
-    )
+private fun clearPending(prefs: SharedPreferences) {
+    prefs.edit().remove("pending_device").remove("pending_pin").remove("pending_exp").remove("pending_child").remove("pending_family").apply()
 }
 
 // ───────────────────────── Join ─────────────────────────
 
 @Composable
-private fun JoinScreen(onCodeAccepted: () -> Unit) {
+private fun JoinScreen(deps: ChildDeps.Deps, notice: String?, onRedeemed: (Redeemed) -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var code by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
-    fun tryCode(raw: String) {
-        if (PairingRules.isValidCode(raw)) {
-            error = null
-            onCodeAccepted()
-        } else {
+    fun submit(raw: String) {
+        if (busy) return
+        if (!PairingRules.isValidCode(raw)) {
             error = "That code does not look right. It has 10 letters and numbers. Please check and try again."
+            return
+        }
+        busy = true; error = null
+        scope.launch {
+            val name = (Build.MODEL ?: "Android phone").take(60)
+            when (val r = deps.repo.redeem(PairingRules.normalizeCode(raw), name, Build.MODEL ?: "", Build.VERSION.RELEASE ?: "", BuildConfig.VERSION_NAME)) {
+                is ApiResult.Ok -> onRedeemed(r.value)
+                is ApiResult.Err -> error = r.message
+            }
+            busy = false
         }
     }
 
@@ -243,22 +197,24 @@ private fun JoinScreen(onCodeAccepted: () -> Unit) {
     ) {
         Spacer(Modifier.height(6.dp))
         ScreenTitle("Connect to your parent", "Ask your parent to show you the picture (QR) or the short code on their phone.")
+        if (!deps.repo.isConfigured) {
+            GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
+                Text("This app is not connected to a server yet. It was built without the family server address, so it cannot link. Ask the person who set it up to rebuild it.", color = GfColors.Ink)
+            }
+        }
+        if (notice != null) GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) { Text(notice, color = GfColors.Navy) }
         GfCard {
             InfoRow(Icons.Filled.Phone, "Scan the picture", "The quickest way. Point the camera at your parent's screen.")
             Spacer(Modifier.height(14.dp))
-            PrimaryButton("Scan QR picture", onClick = {
-                val options = GmsBarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                    .build()
+            PrimaryButton(if (busy) "Please wait…" else "Scan QR picture", enabled = !busy && deps.repo.isConfigured, onClick = {
+                val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
                 GmsBarcodeScanning.getClient(context, options).startScan()
                     .addOnSuccessListener { barcode ->
                         val found = PairingRules.codeFromScan(barcode.rawValue)
-                        if (found != null) tryCode(found)
+                        if (found != null) submit(found)
                         else error = "That picture is not a Guardian Flow code. Ask your parent to show the one in the Guardian Flow app."
                     }
-                    .addOnFailureListener {
-                        error = "The scanner could not open. You can type the code below instead."
-                    }
+                    .addOnFailureListener { error = "The scanner could not open. You can type the code below instead." }
             })
         }
         GfCard {
@@ -267,160 +223,136 @@ private fun JoinScreen(onCodeAccepted: () -> Unit) {
             OutlinedTextField(
                 value = code,
                 onValueChange = { code = it.filter { c -> c.isLetterOrDigit() || c == '-' || c == ' ' }.take(14).uppercase() },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                 placeholder = { Text("ABCDE-12345") },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 textStyle = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, letterSpacing = 2.sp),
             )
             Spacer(Modifier.height(12.dp))
-            SecondaryButton("Use this code", onClick = { tryCode(code) }, enabled = code.isNotBlank())
+            SecondaryButton("Use this code", onClick = { submit(code) }, enabled = code.isNotBlank() && !busy && deps.repo.isConfigured)
         }
         if (error != null) {
-            GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) {
-                Text(error!!, color = GfColors.Bad, style = MaterialTheme.typography.bodyMedium)
-            }
+            GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) { Text(error!!, color = GfColors.Bad, style = MaterialTheme.typography.bodyMedium) }
         }
-        Text(
-            "Demo mode: any well-formed code is accepted, because nothing is really connected yet.",
-            style = MaterialTheme.typography.bodySmall, color = GfColors.Muted,
-        )
     }
 }
 
 // ───────────────────────── Waiting for parent ─────────────────────────
 
 @Composable
-private fun WaitingScreen(pin: String, onDemoApproved: () -> Unit, onCancel: () -> Unit) {
+private fun WaitingScreen(deps: ChildDeps.Deps, onApproved: () -> Unit, onBack: () -> Unit) {
+    val prefs = deps.prefs
+    val scope = rememberCoroutineScope()
+    val pin = prefs.getString("pending_pin", "") ?: ""
+    val exp = prefs.getLong("pending_exp", 0L)
+    var left by remember { mutableStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        var n = 0
+        while (true) {
+            left = ((exp - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+            if (n % 3 == 0) {
+                when (val s = deps.repo.pendingState()) {
+                    is ApiResult.Ok -> when (s.value) {
+                        PendingState.Approved, PendingState.Active -> { onApproved(); return@LaunchedEffect }
+                        PendingState.Missing -> {
+                            clearPending(prefs); deps.client.signOutLocal()
+                            prefs.edit().putString("notice", "That request ended. Ask your parent for a new code.").apply()
+                            onBack(); return@LaunchedEffect
+                        }
+                        PendingState.Waiting -> {}
+                    }
+                    is ApiResult.Err -> {}
+                }
+            }
+            if (left <= 0) {
+                clearPending(prefs); deps.client.signOutLocal()
+                prefs.edit().putString("notice", "That request timed out. Ask your parent for a new code.").apply()
+                onBack(); return@LaunchedEffect
+            }
+            n += 1
+            delay(1000)
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(6.dp))
-        ScreenTitle("Show this number to your parent", "Your parent types it on their phone to say yes. Only they can do this.")
-        GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
-            Text(
-                pin.chunked(3).joinToString("  "),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-                fontSize = 46.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = GfColors.Primary,
-            )
+        ScreenTitle("Tell your parent this number", "Your parent types it on their phone to check this is really you.")
+        GfCard {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    pin.chunked(3).joinToString(" "), fontSize = 48.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace, color = GfColors.Navy, letterSpacing = 4.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                StatusPill("Waiting for your parent · ${PairingRules.formatCountdown(left)}", Tone.Info)
+            }
         }
-        Text(
-            "Waiting for your parent to approve…",
-            style = MaterialTheme.typography.titleMedium, color = GfColors.Navy,
-        )
-        Text(
-            "If they type the number wrong 5 times, this request is cancelled and you start again.",
-            style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted, textAlign = TextAlign.Center,
-        )
-        GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
-            Text("Demo only", color = GfColors.Warn, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "No real parent exists in this version. Tap the button to pretend your parent approved.",
-                style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
-            )
-            Spacer(Modifier.height(12.dp))
-            PrimaryButton("Pretend my parent approved", onClick = onDemoApproved)
+        GfCard {
+            Text("Do not share this number with anyone except your parent. Nothing is linked until you both agree.", color = GfColors.Ink)
         }
-        GfTextButton("Cancel and go back", onClick = onCancel)
+        GfTextButton("Cancel", onClick = {
+            scope.launch {
+                deps.repo.decline(); clearPending(prefs)
+                prefs.edit().remove("notice").apply()
+                onBack()
+            }
+        })
     }
 }
 
-// ───────────────────────── Permission wizard ─────────────────────────
-
-private fun permIcon(p: Perm): ImageVector = when (p) {
-    Perm.NOTIFICATIONS -> Icons.Filled.Notifications
-    Perm.USAGE_ACCESS -> Icons.Filled.Info
-    Perm.OVERLAY -> Icons.Filled.Phone
-    Perm.BATTERY -> Icons.Filled.Build
-    Perm.DEVICE_ADMIN -> Icons.Filled.Lock
-}
+// ───────────────────────── Consent ─────────────────────────
 
 @Composable
-private fun PermissionsScreen(
-    adminReceiver: ComponentName,
-    resumeTick: Int,
-    requestNotifications: () -> Unit,
-    onDone: () -> Unit,
-) {
-    val context = LocalContext.current
-    var showHelp by rememberSaveable { mutableStateOf(false) }
-    // Re-read the switches every time the app comes back to the screen.
-    val state = remember(resumeTick) { Perm.values().associateWith { PermissionChecks.isGranted(context, it, adminReceiver) } }
-    val requiredLeft = Perm.values().count { it.required && state[it] != true }
+private fun ConsentScreen(deps: ChildDeps.Deps, onLinked: () -> Unit, onBack: () -> Unit) {
+    val prefs = deps.prefs
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val child = prefs.getString("pending_child", "") ?: ""
+    val family = prefs.getString("pending_family", "") ?: ""
 
     Column(
         Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Spacer(Modifier.height(6.dp))
-        ScreenTitle("Let's switch on a few things", "Each one opens an Android settings page. Turn it on, then come back here.")
-        if (requiredLeft > 0) {
-            GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
-                Text("Android says \"restricted\" or \"denied\"?", fontWeight = FontWeight.Bold, color = GfColors.Navy)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Because this app was installed from a file, Android may block some switches at first. There is a simple fix.",
-                    style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
-                )
-                GfTextButton("Show me the fix", onClick = { showHelp = true })
-            }
+        ScreenTitle("Your parent said yes", "Please read this, then choose.")
+        GfCard {
+            Text(
+                "This phone will be linked to ${if (family.isNotBlank()) "the $family family" else "your family"}" +
+                    (if (child.isNotBlank()) " as $child" else "") + ".",
+                style = MaterialTheme.typography.titleMedium, color = GfColors.Navy,
+            )
+            Spacer(Modifier.height(12.dp))
+            InfoRow(Icons.Filled.Home, "Your parent can see", "How long each app is used, the battery, and whether this app's switches are on.")
+            Spacer(Modifier.height(12.dp))
+            InfoRow(Icons.Filled.Lock, "Nobody can see", "Your messages, photos, passwords or what you type. This app does not ask for them.")
         }
-        Perm.values().forEach { p ->
-            val on = state[p] == true
-            GfCard {
-                InfoRow(
-                    permIcon(p), p.title + if (p.required) "" else " (optional)", p.why,
-                    tone = if (on) Tone.Good else Tone.Info,
-                    trailing = { StatusPill(if (on) "On" else "Off", if (on) Tone.Good else Tone.Warn) },
-                )
-                if (!on) {
-                    Spacer(Modifier.height(12.dp))
-                    SecondaryButton("Turn on", onClick = {
-                        if (p == Perm.NOTIFICATIONS) {
-                            requestNotifications()
-                        } else {
-                            try {
-                                context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    })
+        PrimaryButton(if (busy) "Linking…" else "Yes, link this phone", enabled = !busy, onClick = {
+            busy = true; error = null
+            scope.launch {
+                when (val r = deps.repo.confirm()) {
+                    is ApiResult.Ok -> {
+                        val l = r.value
+                        clearPending(prefs)
+                        prefs.edit().putBoolean("linked", true).putString("device_id", l.deviceId).putString("child_id", l.childId)
+                            .putString("family_id", l.familyId).putString("child_name", l.childName).putString("family_name", family)
+                            .remove("notice").apply()
+                        onLinked()
+                    }
+                    is ApiResult.Err -> error = r.message
                 }
+                busy = false
             }
-        }
-        PrimaryButton(if (requiredLeft == 0) "All set – continue" else "Continue later", onClick = onDone)
-    }
-
-    if (showHelp) {
-        AlertDialog(
-            onDismissRequest = { showHelp = false },
-            title = { Text("Allow restricted settings") },
-            text = {
-                Text(
-                    "1. Tap \"Open app info\" below.\n" +
-                        "2. Tap the three dots (⋮) at the top right.\n" +
-                        "3. Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.\n" +
-                        "4. Come back here and try the switch again.\n\n" +
-                        "If you do not see the three dots, switch the permission once first so Android shows them."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showHelp = false
-                    context.startActivity(PermissionChecks.appInfoIntent(context))
-                }) { Text("Open app info") }
-            },
-            dismissButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } },
-        )
+        })
+        SecondaryButton("No, cancel", enabled = !busy, onClick = {
+            scope.launch { deps.repo.decline(); clearPending(prefs); prefs.edit().remove("notice").apply(); onBack() }
+        })
+        if (error != null) GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) { Text(error!!, color = GfColors.Bad) }
     }
 }
 
@@ -428,15 +360,21 @@ private fun PermissionsScreen(
 
 @Composable
 private fun HomeScreen(
+    prefs: SharedPreferences,
     adminReceiver: ComponentName,
     resumeTick: Int,
     onFixPermissions: () -> Unit,
     onPreview: (Int) -> Unit,
-    onResetDemo: () -> Unit,
+    onSyncNow: () -> Unit,
 ) {
     val context = LocalContext.current
     val missing = remember(resumeTick) { PermissionChecks.missingRequired(context, adminReceiver) }
     val ok = missing.isEmpty()
+    val child = prefs.getString("child_name", "") ?: ""
+    val family = prefs.getString("family_name", "") ?: ""
+    val lastSync = remember(resumeTick) { prefs.getLong("last_sync_ms", 0L) }
+    val lastText = if (lastSync == 0L) "not yet"
+    else Duration.ofMillis(System.currentTimeMillis() - lastSync).toMinutes().let { m -> if (m < 2) "just now" else if (m < 120) "$m min ago" else "${m / 60} h ago" }
 
     Column(
         Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
@@ -447,7 +385,10 @@ private fun HomeScreen(
             Spacer(Modifier.size(12.dp))
             Column {
                 Text("Guardian Flow Kids", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
-                Text("Linked to: your parent (demo)", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+                Text(
+                    "Linked" + (if (child.isNotBlank()) " as $child" else "") + (if (family.isNotBlank()) " · $family family" else ""),
+                    style = MaterialTheme.typography.bodySmall, color = GfColors.Muted,
+                )
             }
         }
         GfCard(
@@ -472,6 +413,13 @@ private fun HomeScreen(
             }
         }
         GfCard {
+            Text("Last report to your parent: $lastText", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+            Spacer(Modifier.height(4.dp))
+            Text("This app reports about every 15 minutes while the phone is on.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton("Report now", onClick = onSyncNow)
+        }
+        GfCard {
             Text("What your parent can see", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
             Spacer(Modifier.height(10.dp))
             InfoRow(Icons.Filled.Home, "App time", "How long each app was used today.")
@@ -481,16 +429,9 @@ private fun HomeScreen(
             InfoRow(Icons.Filled.Lock, "Not shared", "This app does not ask to read your messages, photos or passwords.")
         }
         GfCard {
-            Text("Today (pretend numbers)", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(6.dp))
-            Text("1 h 34 min of 2 h 30 min used. Bedtime 8:30 pm.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
-            Spacer(Modifier.height(4.dp))
-            Text("In this demo nothing is measured or enforced yet.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
-        }
-        GfCard {
             Text("Time-up screens (preview)", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
             Spacer(Modifier.height(4.dp))
-            Text("This is what you will see when time is up. Nothing is locked in this demo.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+            Text("This is how a time-up screen will look. Screen-time limits are not switched on yet, so nothing gets locked.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Time up", "Bed", "Break").forEachIndexed { i, t ->
@@ -499,18 +440,20 @@ private fun HomeScreen(
             }
         }
         SecondaryButton("Check my switches again", onClick = onFixPermissions)
-        GfTextButton("Start the demo over", onClick = onResetDemo, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 
 // ───────────────────────── Time-up preview ─────────────────────────
 
+// ───────────────────────── Time-up preview ─────────────────────────
+
 @Composable
 private fun LockPreview(kind: Int, onClose: () -> Unit) {
     val (title, line) = when (kind) {
-        0 -> "Time is up" to "You used this phone for 2 h 30 min today"
-        1 -> "Time for bed" to "Come back at 7:00 am"
+        0 -> "Time is up" to "You have used all of today's screen time"
+        1 -> "Time for bed" to "Come back in the morning"
         else -> "Time for a break" to "Your parent paused this phone"
     }
     Box(Modifier.fillMaxSize().background(Color(0xFF1F2128)).clickable(enabled = false) {}) {
@@ -545,3 +488,4 @@ private fun LockPreview(kind: Int, onClose: () -> Unit) {
         }
     }
 }
+

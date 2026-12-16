@@ -1,4 +1,4 @@
-name: Guardian Flow Android apps (demo builds)
+name: Guardian Flow Android apps
 
 # Builds the two DEMO apps in android/ (Guardian Flow Kids and Guardian Flow parent),
 # runs the unit tests and Android lint. Free: GitHub Actions is free for public repositories.
@@ -38,6 +38,9 @@ jobs:
       - name: Unit tests
         run: gradle -p android :core:testDebugUnitTest --no-daemon --stacktrace
       - name: Build both debug APKs
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
         run: gradle -p android :child:assembleDebug :parent:assembleDebug --no-daemon --stacktrace
       - name: Android lint (report only, does not stop the build)
         continue-on-error: true
@@ -45,26 +48,26 @@ jobs:
       - name: Name and fingerprint the APKs
         run: |
           mkdir -p out
-          cp android/child/build/outputs/apk/debug/child-debug.apk "out/GF-Kids-demo.apk"
-          cp android/parent/build/outputs/apk/debug/parent-debug.apk "out/GF-Parent-demo.apk"
+          cp android/child/build/outputs/apk/debug/child-debug.apk "out/GF-Kids.apk"
+          cp android/parent/build/outputs/apk/debug/parent-debug.apk "out/GF-Parent.apk"
           ls -l out
           sha256sum out/*.apk | tee out/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: gf-kids-demo-apk
-          path: out/GF-Kids-demo.apk
+          name: gf-kids-apk
+          path: out/GF-Kids.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: gf-parent-demo-apk
-          path: out/GF-Parent-demo.apk
+          name: gf-parent-apk
+          path: out/GF-Parent.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: gf-both-demo-apks
+          name: gf-both-apks
           path: |
-            out/GF-Kids-demo.apk
-            out/GF-Parent-demo.apk
+            out/GF-Kids.apk
+            out/GF-Parent.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

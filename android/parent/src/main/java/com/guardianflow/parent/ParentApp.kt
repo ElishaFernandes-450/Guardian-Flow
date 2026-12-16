@@ -1,15 +1,7 @@
 package com.guardianflow.parent
 
 import android.content.SharedPreferences
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Surface
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,24 +13,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -46,123 +32,168 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
-import com.guardianflow.core.data.DemoChild
-import com.guardianflow.core.data.DemoData
-import com.guardianflow.core.pairing.PairingRules
-import com.guardianflow.core.pairing.PinGuard
+import com.guardianflow.core.net.ApiResult
+import com.guardianflow.core.net.SignUpOutcome
 import com.guardianflow.core.theme.GfColors
-import com.guardianflow.core.ui.DemoBanner
 import com.guardianflow.core.ui.GfCard
 import com.guardianflow.core.ui.GfLogo
-import com.guardianflow.core.ui.GfScreen
 import com.guardianflow.core.ui.GfTextButton
 import com.guardianflow.core.ui.IconBadge
-import com.guardianflow.core.ui.InfoRow
 import com.guardianflow.core.ui.PrimaryButton
 import com.guardianflow.core.ui.ScreenTitle
-import com.guardianflow.core.ui.SecondaryButton
-import com.guardianflow.core.ui.StatusPill
 import com.guardianflow.core.ui.StepDots
 import com.guardianflow.core.ui.Tone
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private sealed class Route {
-    object Welcome : Route()
-    object SignIn : Route()
-    object Children : Route()
-    object AddChild : Route()
-    data class Approve(val childName: String, val pin: String) : Route()
-    data class Detail(val childId: String) : Route()
+internal sealed class Screen {
+    object Boot : Screen()
+    object Welcome : Screen()
+    object NotConnected : Screen()
+    object Auth : Screen()
+    object FamilySetup : Screen()
+    object Home : Screen()
+    data class AddPhone(val child: ChildRow?) : Screen()
+    data class Approve(val device: DeviceRow, val childName: String) : Screen()
+    data class Detail(val childId: String) : Screen()
+}
+
+/** Everything the screens show, loaded from the database. Nothing here is made up. */
+internal class AppData {
+    var me by mutableStateOf<Me?>(null)
+    var children by mutableStateOf<List<ChildRow>>(emptyList())
+    var devices by mutableStateOf<List<DeviceRow>>(emptyList())
+    var notices by mutableStateOf<List<Notice>>(emptyList())
+    var loaded by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var tick by mutableIntStateOf(0)
+
+    /** Returns false if the session has ended and the person must sign in again. */
+    suspend fun refresh(repo: ParentRepo): Boolean {
+        val c = repo.children()
+        val d = repo.devices()
+        val n = repo.notices()
+        if ((c is ApiResult.Err && c.code == "session_ended") || (d is ApiResult.Err && d.code == "session_ended")) return false
+        if (c is ApiResult.Ok) children = c.value
+        if (d is ApiResult.Ok) devices = d.value
+        if (n is ApiResult.Ok) notices = n.value
+        error = (c as? ApiResult.Err)?.message ?: (d as? ApiResult.Err)?.message
+        loaded = true
+        tick += 1
+        return true
+    }
 }
 
 @Composable
-fun ParentApp(prefs: SharedPreferences) {
-    var route by remember {
-        mutableStateOf<Route>(
-            when {
-                !prefs.getBoolean("welcomed", false) -> Route.Welcome
-                !prefs.getBoolean("signed_in", false) -> Route.SignIn
-                else -> Route.Children
+fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
+    var screen by remember { mutableStateOf<Screen>(Screen.Boot) }
+    val data = remember { AppData() }
+    val scope = rememberCoroutineScope()
+
+    suspend fun route() {
+        screen = when {
+            !prefs.getBoolean("welcomed", false) -> Screen.Welcome
+            !repo.client.isConfigured -> Screen.NotConnected
+            !repo.client.hasSession -> Screen.Auth
+            else -> {
+                when (val m = repo.me()) {
+                    is ApiResult.Ok -> {
+                        data.me = m.value
+                        if (m.value.familyId == null) Screen.FamilySetup
+                        else { data.refresh(repo); Screen.Home }
+                    }
+                    is ApiResult.Err -> if (m.code == "session_ended" || m.httpStatus == 401) { repo.client.signOutLocal(); Screen.Auth } else Screen.Boot
+                }
             }
-        )
+        }
     }
-    val kids = remember { mutableStateListOf<DemoChild>().apply { addAll(DemoData.children()) } }
-    val locked = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(Unit) { route() }
 
     Column(Modifier.fillMaxSize().background(GfColors.Bg)) {
-        DemoBanner()
         Box(Modifier.weight(1f)) {
-            when (val r = route) {
-                Route.Welcome -> WelcomeScreen {
-                    prefs.edit().putBoolean("welcomed", true).apply()
-                    route = Route.SignIn
-                }
-                Route.SignIn -> SignInScreen {
-                    prefs.edit().putBoolean("signed_in", true).apply()
-                    route = Route.Children
-                }
-                Route.Children -> HomeScreen(
-                    kids = kids,
-                    locked = locked,
-                    onAdd = { route = Route.AddChild },
-                    onOpen = { route = Route.Detail(it) },
-                    onReset = {
-                        prefs.edit().clear().apply()
-                        kids.clear(); kids.addAll(DemoData.children())
-                        route = Route.Welcome
-                    },
+            when (val s = screen) {
+                Screen.Boot -> BootScreen(onRetry = { scope.launch { route() } })
+                Screen.Welcome -> WelcomeScreen { prefs.edit().putBoolean("welcomed", true).apply(); scope.launch { route() } }
+                Screen.NotConnected -> NotConnectedScreen()
+                Screen.Auth -> AuthScreen(repo) { scope.launch { route() } }
+                Screen.FamilySetup -> FamilySetupScreen(repo, onDone = { scope.launch { route() } })
+                Screen.Home -> HomeScreen(
+                    data = data, repo = repo, serverHost = serverHost,
+                    onAddChild = { screen = Screen.AddPhone(null) },
+                    onAddPhone = { screen = Screen.AddPhone(it) },
+                    onApprove = { d, n -> screen = Screen.Approve(d, n) },
+                    onOpen = { screen = Screen.Detail(it) },
+                    onSignedOut = { repo.client.signOutLocal(); data.me = null; data.loaded = false; screen = Screen.Auth },
                 )
-                Route.AddChild -> AddChildScreen(
-                    onBack = { route = Route.Children },
-                    onPhoneJoined = { name, pin -> route = Route.Approve(name, pin) },
+                is Screen.AddPhone -> AddPhoneScreen(
+                    data = data, repo = repo, existing = s.child,
+                    onBack = { scope.launch { data.refresh(repo) }; screen = Screen.Home },
+                    onDeviceWaiting = { d, n -> screen = Screen.Approve(d, n) },
                 )
-                is Route.Approve -> ApproveScreen(
-                    childName = r.childName, correctPin = r.pin,
-                    onApproved = {
-                        kids.add(
-                            DemoChild(
-                                id = "demo-new-" + (kids.size + 1), name = r.childName + " (demo)", age = 10,
-                                deviceName = "New phone (demo)", screenTimeMinutesToday = 0, dailyLimitMinutes = 120,
-                                bedtime = "9:00 pm", permissionsOk = false, topApps = emptyList(),
-                            )
-                        )
-                        route = Route.Children
-                    },
-                    onCancel = { route = Route.Children },
+                is Screen.Approve -> ApproveScreen(
+                    repo = repo, device = s.device, childName = s.childName,
+                    onDone = { scope.launch { data.refresh(repo) }; screen = Screen.Home },
                 )
-                is Route.Detail -> {
-                    val child = kids.firstOrNull { it.id == r.childId }
-                    if (child != null) {
-                        DetailScreen(child) { route = Route.Children }
-                    } else {
-                        LaunchedEffect(Unit) { route = Route.Children }
-                    }
+                is Screen.Detail -> {
+                    val child = data.children.firstOrNull { it.id == s.childId }
+                    if (child == null) LaunchedEffect(Unit) { screen = Screen.Home }
+                    else DetailScreen(child, data, repo, onBack = { screen = Screen.Home })
                 }
             }
         }
     }
 }
 
-// ───────────────────────── Welcome & sign-in ─────────────────────────
+// ───────────────────────── small screens ─────────────────────────
+
+@Composable
+private fun BootScreen(onRetry: () -> Unit) {
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(6000); slow = true }
+    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        GfLogo(110.dp)
+        Spacer(Modifier.height(24.dp))
+        CircularProgressIndicator(color = GfColors.Primary)
+        if (slow) {
+            Spacer(Modifier.height(20.dp))
+            Text("Taking longer than usual. Check your internet.", color = GfColors.Muted, textAlign = TextAlign.Center)
+            GfTextButton("Try again", onClick = onRetry)
+        }
+    }
+}
+
+@Composable
+private fun NotConnectedScreen() {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(24.dp))
+        GfLogo(110.dp)
+        ScreenTitle("Not connected yet", "This copy of the app was built without a server address, so it cannot sign anyone in.")
+        GfCard {
+            Row(verticalAlignment = Alignment.Top) {
+                IconBadge(Icons.Filled.Info, Tone.Warn)
+                Spacer(Modifier.size(12.dp))
+                Text(
+                    "The owner needs to add the server address and public key to the build settings, then build the app again. " +
+                        "The steps are in the setup guide in the Guardian Flow project.",
+                    style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun WelcomeScreen(onDone: () -> Unit) {
@@ -171,15 +202,15 @@ private fun WelcomeScreen(onDone: () -> Unit) {
     val bodies = listOf(
         "A calm place for your family to agree on screen time and keep phones safe.",
         "Every phone that joins needs your approval. You see how apps are used and whether the child app's switches are on.",
-        "Your child is told what you can see. This version is a demo with pretend families, so you can try everything safely.",
+        "Your child is told what you can see. Guardian Flow works differently on different phones, and no app can promise to be unbreakable.",
     )
     val bullets = listOf(
         listOf("Add a child with a QR picture or a short code", "Approve each phone yourself", "See screen time at a glance"),
-        listOf("Codes expire after 15 minutes and work once", "You type a 6-digit number from the child's phone", "Too many wrong tries cancels the request"),
-        listOf("Demo mode is always marked on screen", "No real data is stored or sent", "Real connection comes in a later version"),
+        listOf("Codes expire after 15 minutes and work once", "You type a 6-digit number shown on the child's phone", "Too many wrong tries cancels the request"),
+        listOf("Your child sees what you can see", "You can unlink a phone any time", "More controls are added step by step"),
     )
     Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -209,172 +240,112 @@ private fun WelcomeScreen(onDone: () -> Unit) {
     }
 }
 
-@Composable
-private fun SignInScreen(onDone: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(10.dp))
-        GfLogo(96.dp)
-        ScreenTitle("Sign in", "Demo version: you do not need an email or password.")
-        GfCard {
-            InfoRow(Icons.Filled.Person, "Demo family", "Two pretend children so you can try the app.")
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("Continue with the demo family", onClick = onDone)
-        }
-        Text(
-            "Real sign-in (with extra protection for approving phones) comes with the live version. Please never type a real password in a demo build.",
-            style = MaterialTheme.typography.bodySmall, color = GfColors.Muted, textAlign = TextAlign.Center,
-        )
-    }
-}
-
-// ───────────────────────── Add a child ─────────────────────────
+// ───────────────────────── sign in / create account ─────────────────────────
 
 @Composable
-private fun AddChildScreen(onBack: () -> Unit, onPhoneJoined: (String, String) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf<String?>(null) }
-    var secondsLeft by remember { mutableIntStateOf(PairingRules.CODE_LIFETIME_SECONDS) }
-
-    LaunchedEffect(code) {
-        if (code != null) {
-            secondsLeft = PairingRules.CODE_LIFETIME_SECONDS
-            while (secondsLeft > 0) {
-                delay(1000)
-                secondsLeft -= 1
-            }
-        }
-    }
-
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        BackRow(onBack)
-        ScreenTitle("Add a child", "Make a one-time code, then scan it on your child's phone.")
-        val c = code
-        if (c == null) {
-            GfCard {
-                Text("Child's first name", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it.take(30) }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    placeholder = { Text("For example: Sam") },
-                )
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("Make a code", onClick = { code = PairingRules.randomDemoCode() }, enabled = name.isNotBlank())
-            }
-        } else if (secondsLeft <= 0) {
-            GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
-                Text("This code has expired", style = MaterialTheme.typography.titleMedium, color = GfColors.Warn)
-                Spacer(Modifier.height(4.dp))
-                Text("Codes last 15 minutes and work only once. Make a new one.", color = GfColors.Ink)
-                Spacer(Modifier.height(12.dp))
-                PrimaryButton("Make a new code", onClick = { code = PairingRules.randomDemoCode() })
-            }
-        } else {
-            GfCard {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    QrImage(PairingRules.joinUri(c), Modifier.size(220.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        PairingRules.prettyCode(c), fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace, color = GfColors.Navy, letterSpacing = 2.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    StatusPill("Expires in ${PairingRules.formatCountdown(secondsLeft)}", if (secondsLeft < 120) Tone.Warn else Tone.Info)
-                }
-            }
-            GfCard {
-                Text("On ${name.trim()}'s phone", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-                Spacer(Modifier.height(4.dp))
-                Text("Open Guardian Flow Kids, tap \"Scan QR picture\" (or type the code). The phone will show a 6-digit number.", color = GfColors.Ink)
-            }
-            GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
-                Text("Demo only", color = GfColors.Warn, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text("No real phone is connected. Tap below to pretend a phone joined and showed its number.", color = GfColors.Ink)
-                Spacer(Modifier.height(12.dp))
-                PrimaryButton("Pretend a phone joined", onClick = { onPhoneJoined(name.trim(), PairingRules.randomDemoPin()) })
-            }
-        }
-    }
-}
-
-/** Draws the QR code on a white tile so it scans on any background. */
-@Composable
-private fun QrImage(text: String, modifier: Modifier = Modifier) {
-    val matrix = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0) }
-    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val n = matrix.width
-            val cell = size.width / n
-            for (y in 0 until n) for (x in 0 until n) {
-                if (matrix.get(x, y)) {
-                    drawRect(
-                        color = Color(0xFF0B1F4B),
-                        topLeft = Offset(x * cell, y * cell),
-                        size = Size(cell + 0.6f, cell + 0.6f),
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ───────────────────────── Approve ─────────────────────────
-
-@Composable
-private fun ApproveScreen(childName: String, correctPin: String, onApproved: () -> Unit, onCancel: () -> Unit) {
-    val guard = remember { PinGuard(correctPin) }
-    var pin by remember { mutableStateOf("") }
+private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
+    var creating by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var wrong by remember { mutableIntStateOf(0) } // forces redraw when guard changes
-    val locked = guard.locked || wrong < 0
+    var good by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val emailOk = email.contains("@") && email.contains(".") && email.trim().length >= 6
+    val passOk = password.length >= 8
+    val canGo = emailOk && passOk && !busy
 
     Column(
-        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BackRow(onCancel)
-        ScreenTitle("A phone wants to join", "Check that the number below matches the one on $childName's phone, then type it in. Only approve a phone you can see in front of you.")
+        Spacer(Modifier.height(8.dp))
+        GfLogo(96.dp)
+        ScreenTitle(if (creating) "Create your account" else "Sign in", if (creating) "For the parent. Your children's phones join later." else "Welcome back.")
         GfCard {
             OutlinedTextField(
-                value = pin, onValueChange = { pin = it.filter { c -> c in '0'..'9' }.take(PairingRules.PIN_LENGTH) },
-                singleLine = true, enabled = !locked, modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp), placeholder = { Text("6-digit number") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                textStyle = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, letterSpacing = 4.sp),
+                value = email, onValueChange = { email = it.take(120) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), label = { Text("Email") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             )
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("Approve this phone", enabled = !locked && pin.length == PairingRules.PIN_LENGTH, onClick = {
-                when (guard.submit(pin)) {
-                    PinGuard.Result.APPROVED -> onApproved()
-                    PinGuard.Result.WRONG -> { message = "That number does not match. ${guard.triesLeft} tries left."; pin = "" }
-                    PinGuard.Result.LOCKED -> { message = "Too many wrong tries. This request is cancelled. Start again from \"Add a child\"."; pin = "" }
-                    PinGuard.Result.INVALID_FORMAT -> message = "Please type all 6 digits."
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = password, onValueChange = { password = it.take(72) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), label = { Text("Password (8 or more)") },
+                visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
+            GfTextButton(if (show) "Hide password" else "Show password", onClick = { show = !show })
+            Spacer(Modifier.height(4.dp))
+            PrimaryButton(if (busy) "Please wait…" else if (creating) "Create account" else "Sign in", enabled = canGo, onClick = {
+                busy = true; message = null
+                scope.launch {
+                    if (creating) {
+                        when (val r = repo.client.signUp(email, password)) {
+                            is ApiResult.Ok -> when (r.value) {
+                                SignUpOutcome.SignedIn -> onSignedIn()
+                                SignUpOutcome.NeedsEmailConfirmation -> {
+                                    good = true; creating = false
+                                    message = "Almost done. We sent a message to ${email.trim()}. Open it, tap the link to confirm, then sign in here."
+                                }
+                            }
+                            is ApiResult.Err -> { good = false; message = r.message }
+                        }
+                    } else {
+                        when (val r = repo.client.signIn(email, password)) {
+                            is ApiResult.Ok -> onSignedIn()
+                            is ApiResult.Err -> { good = false; message = r.message }
+                        }
+                    }
+                    busy = false
                 }
-                wrong += 1
             })
         }
         val m = message
         if (m != null) {
-            GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) { Text(m, color = GfColors.Bad) }
+            GfCard(tint = if (good) GfColors.GoodSoft else GfColors.BadSoft, borderColor = if (good) GfColors.GoodSoft else GfColors.BadSoft) {
+                Text(m, color = if (good) GfColors.Good else GfColors.Bad, style = MaterialTheme.typography.bodyMedium)
+            }
         }
-        if (locked) SecondaryButton("Back to my family", onClick = onCancel)
-        GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
-            Text("Demo hint", color = GfColors.Warn, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text("A real child phone would show the number. In this demo the pretend phone shows:", color = GfColors.Ink, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                correctPin.chunked(3).joinToString("  "), fontSize = 26.sp, fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace, color = GfColors.Navy,
+        GfTextButton(if (creating) "I already have an account" else "Create a new account", onClick = { creating = !creating; message = null })
+    }
+}
+
+// ───────────────────────── family setup ─────────────────────────
+
+@Composable
+private fun FamilySetupScreen(repo: ParentRepo, onDone: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        ScreenTitle("Name your family", "This is the group your children's phones will join. You can use any name.")
+        GfCard {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it.take(60) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp), label = { Text("Family name") }, placeholder = { Text("The Smith family") },
             )
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(if (busy) "Please wait…" else "Create family", enabled = name.isNotBlank() && !busy, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    when (val r = repo.createFamily(name)) {
+                        is ApiResult.Ok -> onDone()
+                        is ApiResult.Err -> error = r.message
+                    }
+                    busy = false
+                }
+            })
         }
+        val e = error
+        if (e != null) GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) { Text(e, color = GfColors.Bad) }
+        GfTextButton("Check again", onClick = onDone)
     }
 }

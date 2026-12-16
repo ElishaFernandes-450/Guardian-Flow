@@ -2,7 +2,6 @@ package com.guardianflow.child
 
 import android.Manifest
 import android.content.ComponentName
-import android.content.Context
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -24,18 +23,14 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
-        val prefs = getSharedPreferences("gf_child_demo", Context.MODE_PRIVATE)
+        val deps = ChildDeps.get(this)
         val admin = ComponentName(this, GfAdminReceiver::class.java)
         setContent {
             GfTheme {
                 ChildApp(
-                    prefs = prefs,
-                    adminReceiver = admin,
-                    resumeTick = resumeTick,
+                    deps = deps, adminReceiver = admin, resumeTick = resumeTick,
                     requestNotifications = {
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
-                        }
+                        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
                     },
                 )
             }

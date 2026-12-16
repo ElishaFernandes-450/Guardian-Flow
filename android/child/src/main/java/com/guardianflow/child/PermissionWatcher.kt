@@ -8,26 +8,74 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.Worker
 import androidx.work.WorkerParameters
+import com.guardianflow.core.net.ApiResult
+import com.guardianflow.core.perm.Perm
 import com.guardianflow.core.perm.PermissionChecks
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+enum class SyncOutcome { Ok, NoSession, Unlinked, Failed, NotLinked }
+
+/** One round of "tell the family I am fine": switches, battery, and (if allowed) app time. */
+object Sync {
+    suspend fun run(ctx: Context): SyncOutcome {
+        val deps = ChildDeps.get(ctx)
+        val prefs = deps.prefs
+        if (!prefs.getBoolean("linked", false)) return SyncOutcome.NotLinked
+        if (!deps.client.hasSession) return unlink(ctx, "Sign-in ended. Please link this phone again.")
+        val admin = ComponentName(ctx, GfAdminReceiver::class.java)
+        val perms = JSONObject()
+        Perm.values().filter { it.required }.forEach { perms.put(it.name.lowercase(), PermissionChecks.isGranted(ctx, it, admin)) }
+        val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
+        val hb = deps.repo.heartbeat(battery, perms, BuildConfig.VERSION_NAME, Build.VERSION.RELEASE ?: "", Build.MODEL ?: "")
+        if (hb is ApiResult.Err) {
+            // Was this phone unlinked by the parent? Its own row will then be gone or revoked.
+            val st = deps.repo.pendingState()
+            if (st is ApiResult.Ok && st.value == PendingState.Missing) return unlink(ctx, "Your parent unlinked this phone.")
+            if (!deps.client.hasSession) return unlink(ctx, "Sign-in ended. Please link this phone again.")
+            return SyncOutcome.Failed
+        }
+        prefs.edit().putLong("last_sync_ms", System.currentTimeMillis()).apply()
+        if (PermissionChecks.isGranted(ctx, Perm.USAGE_ACCESS, admin)) {
+            val zone = deps.repo.timezone() ?: java.time.ZoneId.systemDefault()
+            val rows = UsageCollector.collect(
+                ctx, zone, prefs.getString("family_id", "") ?: "", prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "",
+            )
+            val up = deps.repo.uploadUsage(rows)
+            if (up is ApiResult.Ok) prefs.edit().putLong("last_usage_ms", System.currentTimeMillis()).apply()
+        }
+        return SyncOutcome.Ok
+    }
+
+    private fun unlink(ctx: Context, message: String): SyncOutcome {
+        val deps = ChildDeps.get(ctx)
+        deps.client.signOutLocal()
+        deps.prefs.edit().remove("linked").remove("device_id").remove("child_id").remove("family_id")
+            .remove("child_name").remove("family_name").remove("pending_device").remove("pending_pin").remove("pending_exp")
+            .putString("notice", message).apply()
+        PermissionWatcher.cancel(ctx)
+        return SyncOutcome.Unlinked
+    }
+}
+
 /**
- * Every ~15 minutes (Android's minimum), checks that the needed permissions are still on.
- * If one was switched off, it shows a notice on this phone. In demo mode nothing is sent anywhere.
- * Note: Android may delay this on some phones; it is a helper, not a guarantee.
+ * About every 15 minutes (Android's minimum): checks the switches, reports to the family, and warns on this phone
+ * if a switch was turned off. Android may delay this on some phones; it is a helper, not a guarantee.
  */
-class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-    override fun doWork(): Result {
+class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
         val missing = PermissionChecks.missingRequired(ctx, ComponentName(ctx, GfAdminReceiver::class.java))
         if (missing.isNotEmpty()) notify(ctx, missing.joinToString { it.title })
-        return Result.success()
+        return try { Sync.run(ctx); Result.success() } catch (e: Exception) { Result.retry() }
     }
 
     companion object {
@@ -36,8 +84,7 @@ class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : Wo
 
         fun schedule(context: Context) {
             val req = PeriodicWorkRequestBuilder<PermissionWatcher>(15, TimeUnit.MINUTES).build()
-            WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
         }
 
         fun cancel(context: Context) {
@@ -49,20 +96,15 @@ class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : Wo
                 ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Needs attention", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Needs attention", NotificationManager.IMPORTANCE_DEFAULT))
             val open = PendingIntent.getActivity(
-                ctx, 0, Intent(ctx, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val n = NotificationCompat.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle("Guardian Flow Kids needs attention")
                 .setContentText("Please switch back on: $what")
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build()
+                .setContentIntent(open).setAutoCancel(true).build()
             nm.notify(1001, n)
         }
     }
