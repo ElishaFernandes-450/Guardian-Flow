@@ -14,6 +14,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -58,6 +60,8 @@ class MainActivity : Activity() {
     private val fgColor get() = if (night) Color.rgb(0xEE, 0xEE, 0xEE) else Color.rgb(0x11, 0x11, 0x11)
     private val softColor get() = if (night) Color.rgb(0xB5, 0xB5, 0xB5) else Color.rgb(0x55, 0x55, 0x55)
     private val goodColor get() = if (night) Color.rgb(0x5B, 0xD9, 0x82) else Color.rgb(0x1B, 0x7F, 0x3B)
+    private val cardColor get() = if (night) Color.rgb(0x1E, 0x1E, 0x22) else Color.rgb(0xF1, 0xF3, 0xF6)
+    private val accentColor get() = if (night) Color.rgb(0x2A, 0x2A, 0x40) else Color.rgb(0xE6, 0xEC, 0xFF)
     private val badColor get() = if (night) Color.rgb(0xFF, 0x7A, 0x7A) else Color.rgb(0xB0, 0x2A, 0x2A)
     private val prefs by lazy { getSharedPreferences("gf_permission_check", Context.MODE_PRIVATE) }
 
@@ -66,12 +70,23 @@ class MainActivity : Activity() {
         checks = buildChecks()
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(bgColor)
+        styleSystemBars()
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(24), dp(16), dp(32))
         }
         scroll.addView(content)
         setContentView(scroll)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun styleSystemBars() {
+        window.statusBarColor = bgColor
+        window.navigationBarColor = bgColor
+        // Dark icons on a light screen, light icons on a dark screen, so the clock and battery stay visible.
+        val flags = if (night) 0 else (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0))
+        window.decorView.systemUiVisibility = flags
     }
 
     override fun onResume() {
@@ -244,42 +259,49 @@ class MainActivity : Activity() {
         updateLog(states)
         content.removeAllViews()
 
-        content.addView(text("Guardian Flow permission check", 22f, bold = true))
-        content.addView(text("Test app only. It is not connected to any family or any Guardian Flow account. " +
-            "It checks what Android lets a guardian app switch on, and notices if something is switched off again.", 14f, topDp = 6))
-        content.addView(text(deviceFacts(), 14f, topDp = 12, color = softColor))
-        content.addView(text("If Android says \"App was denied access\" or \"restricted\": tap the button below, then the three dots at the top right, " +
-            "then \"Allow restricted settings\", then come back and try again. That message is Android protecting you from apps installed from a file. " +
-            "It is exactly what we are testing.", 14f, topDp = 14, bold = true))
-        content.addView(button("Open this app's Android info page") {
+        content.addView(text("Permission check", 24f, bold = true))
+        content.addView(text("Guardian Flow test app. Not connected to any family or account.", 14f, topDp = 2, color = softColor))
+
+        // Phone facts
+        val facts = card()
+        facts.addView(text(deviceFacts(), 13f, color = softColor))
+        content.addView(facts)
+
+        // Restricted-settings hint
+        val hint = card(accent = true)
+        hint.addView(text("Android says \"denied\" or \"restricted\"?", 15f, bold = true))
+        hint.addView(text("Tap below, then the three dots (top right), then \"Allow restricted settings\". Come back and try again.", 13.5f, topDp = 4))
+        hint.addView(button("Open this app's Android info page") {
             launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
+        content.addView(hint)
 
+        content.addView(text("Permissions", 18f, bold = true, topDp = 22))
         for (c in checks) {
             val on = states[c.key] == true
-            content.addView(text(c.title + "   " + if (on) "ON" else "OFF", 18f, bold = true, topDp = 20,
-                color = if (on) goodColor else badColor))
-            content.addView(text(c.why, 14f, topDp = 2))
-            if (c.open != null && c.openLabel != null) {
-                content.addView(button(c.openLabel) { c.open.invoke() })
+            val box = card()
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
+            val title = text(c.title, 16f, bold = true)
+            title.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            header.addView(title)
+            header.addView(badge(if (on) "ON" else "OFF", on))
+            box.addView(header)
+            box.addView(text(c.why, 13.5f, topDp = 6, color = softColor))
+            if (c.open != null && c.openLabel != null) {
+                box.addView(button(c.openLabel) { c.open.invoke() })
+            }
+            content.addView(box)
         }
 
-        content.addView(text("What to try", 18f, bold = true, topDp = 28))
-        content.addView(text("1. Switch each item ON using the buttons above. If Android says a setting is \"restricted\", tap the button below, " +
-            "then the three dots at the top right, then \"Allow restricted settings\", and try again.\n" +
-            "2. Go back here after each one. The list updates by itself.\n" +
-            "3. Switch one of them OFF in Android's settings and come back. It should appear in the list below.\n" +
-            "4. Tap \"Copy results\" and paste them into your chat with me.", 14f, topDp = 4))
-        content.addView(button("Open this app's Android info page") {
-            launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        })
-
-        content.addView(text("Changes noticed since you last opened the app", 18f, bold = true, topDp = 28))
+        content.addView(text("Changes noticed", 18f, bold = true, topDp = 22))
+        val logBox = card()
         val log = prefs.getString("log", "") ?: ""
-        content.addView(text(if (log.isBlank()) "Nothing yet." else log, 14f, topDp = 4))
-        content.addView(text("Note: this test only notices changes when the app is opened. Noticing them in the background " +
-            "is something the real child app has to do, and it is tested separately.", 13f, topDp = 6, color = softColor))
+        logBox.addView(text(if (log.isBlank()) "Nothing yet. Switch a permission OFF in Android settings, then open this app again." else log, 13.5f))
+        logBox.addView(text("This test only notices changes when the app is opened. Noticing them in the background is something the real child app has to do.", 12.5f, topDp = 8, color = softColor))
+        content.addView(logBox)
 
         content.addView(button("Copy results") { copyResults(states) })
     }
@@ -308,6 +330,33 @@ class MainActivity : Activity() {
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             lp.topMargin = dp(topDp)
             layoutParams = lp
+        }
+
+    private fun card(accent: Boolean = false): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (accent) accentColor else cardColor)
+            }
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(12)
+            layoutParams = lp
+        }
+
+    private fun badge(label: String, on: Boolean): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(if (on) Color.rgb(0x1B, 0x7F, 0x3B) else Color.rgb(0xB0, 0x2A, 0x2A))
+            }
         }
 
     private fun button(label: String, onClick: () -> Unit): Button =
