@@ -14,4 +14,5 @@ psql -q -v ON_ERROR_STOP=1 -f supabase/tests/02_device_connection_tests.sql 2>&1
 psql -q -v ON_ERROR_STOP=1 -f supabase/tests/03_web_write_paths.sql 2>&1 | sed -e 's/^psql:[^ ]* //' -e 's/^NOTICE:  //'
 psql -q -v ON_ERROR_STOP=1 -f supabase/tests/04_restriction_tests.sql 2>&1 | sed -e 's/^psql:[^ ]* //' -e 's/^NOTICE:  //'
 psql -q -v ON_ERROR_STOP=1 -f supabase/tests/06_guardian_approval_tests.sql 2>&1 | sed -e 's/^psql:[^ ]* //' -e 's/^NOTICE:  //'
+psql -q -v ON_ERROR_STOP=1 -f supabase/tests/07_device_self_update_tests.sql 2>&1 | sed -e 's/^psql:[^ ]* //' -e 's/^NOTICE:  //'
 bash "$HERE/05_concurrency_race.sh" 2>&1 | sed -e 's/^psql:[^ ]* //' -e 's/^NOTICE:  //'
