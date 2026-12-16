@@ -6,6 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,11 +99,12 @@ fun ChildApp(
         )
     }
     var demoPin by rememberSaveable { mutableStateOf("") }
+    var preview by rememberSaveable { mutableStateOf(-1) }
 
     // Keep the background check running once the phone is "paired" (demo).
     if (prefs.getBoolean("paired", false)) PermissionWatcher.schedule(context)
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(GfColors.Bg)) {
         DemoBanner()
         Box(Modifier.weight(1f)) {
             when (stage) {
@@ -129,6 +135,7 @@ fun ChildApp(
                     adminReceiver = adminReceiver,
                     resumeTick = resumeTick,
                     onFixPermissions = { stage = Stage.Permissions },
+                    onPreview = { preview = it },
                     onResetDemo = {
                         prefs.edit().clear().apply()
                         PermissionWatcher.cancel(context)
@@ -136,6 +143,7 @@ fun ChildApp(
                     },
                 )
             }
+            if (preview >= 0) LockPreview(preview) { preview = -1 }
         }
     }
 }
@@ -423,6 +431,7 @@ private fun HomeScreen(
     adminReceiver: ComponentName,
     resumeTick: Int,
     onFixPermissions: () -> Unit,
+    onPreview: (Int) -> Unit,
     onResetDemo: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -478,7 +487,61 @@ private fun HomeScreen(
             Spacer(Modifier.height(4.dp))
             Text("In this demo nothing is measured or enforced yet.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
         }
+        GfCard {
+            Text("Time-up screens (preview)", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+            Spacer(Modifier.height(4.dp))
+            Text("This is what you will see when time is up. Nothing is locked in this demo.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Time up", "Bed", "Break").forEachIndexed { i, t ->
+                    Box(Modifier.weight(1f)) { SecondaryButton(t, onClick = { onPreview(i) }) }
+                }
+            }
+        }
         SecondaryButton("Check my switches again", onClick = onFixPermissions)
         GfTextButton("Start the demo over", onClick = onResetDemo, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+
+// ───────────────────────── Time-up preview ─────────────────────────
+
+@Composable
+private fun LockPreview(kind: Int, onClose: () -> Unit) {
+    val (title, line) = when (kind) {
+        0 -> "Time is up" to "You used this phone for 2 h 30 min today"
+        1 -> "Time for bed" to "Come back at 7:00 am"
+        else -> "Time for a break" to "Your parent paused this phone"
+    }
+    Box(Modifier.fillMaxSize().background(Color(0xFF1F2128)).clickable(enabled = false) {}) {
+        Column(
+            Modifier.fillMaxSize().navigationBarsPadding().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF2E3140)), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(
+                    if (kind == 1) Icons.Filled.Home else Icons.Filled.Lock, null,
+                    tint = Color.White, modifier = Modifier.size(40.dp),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Text(line, color = Color(0xFFC4C7D0), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Spacer(Modifier.weight(1f))
+            Text(
+                "Your parent can change screen time any time in the Guardian Flow app.",
+                color = Color(0xFF9EA3B0), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = {}) { Text("Ask for more time", color = Color(0xFF8AB4FF)) }
+                TextButton(onClick = {}) { Text("Emergency", color = Color(0xFF8AB4FF)) }
+            }
+            Text("(Preview only: these buttons do nothing yet.)", color = Color(0xFF9EA3B0), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(10.dp))
+            PrimaryButton("Close preview", onClick = onClose)
+        }
     }
 }

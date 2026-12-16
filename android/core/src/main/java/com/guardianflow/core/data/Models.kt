@@ -38,4 +38,13 @@ object DemoData {
             else -> "$h h $m min"
         }
     }
+
+    /** Pretend minutes for the last 7 days (oldest first, today last). */
+    fun weekly(c: DemoChild): List<Int> = when (c.id) {
+        "demo-1" -> listOf(210, 95, 70, 130, 155, 80, c.screenTimeMinutesToday)
+        "demo-2" -> listOf(250, 160, 140, 200, 230, 120, c.screenTimeMinutesToday)
+        else -> listOf(0, 0, 0, 0, 0, 0, c.screenTimeMinutesToday)
+    }
+
+    val weekDays = listOf("Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed")
 }

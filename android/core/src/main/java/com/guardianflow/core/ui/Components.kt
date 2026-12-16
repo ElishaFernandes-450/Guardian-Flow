@@ -73,10 +73,10 @@ fun GfCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         color = tint,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 1.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(modifier = Modifier.padding(18.dp), content = content)
     }
