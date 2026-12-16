@@ -4,6 +4,8 @@ name: Android permission check app (test build)
 # No secrets are used. The APK is signed with Android's automatic DEBUG key, only good for trying it on your own phone.
 on:
   push:
+    branches: [main]
+    tags: ['permission-check-v*']
     paths:
       - 'android-permission-check/**'
       - '.github/workflows/android-permission-check.yml'
@@ -42,16 +44,17 @@ jobs:
         run: gradle -p android-permission-check assembleDebug --no-daemon --stacktrace
       - name: Show what was built
         run: |
-          ls -l android-permission-check/app/build/outputs/apk/debug/
-          sha256sum android-permission-check/app/build/outputs/apk/debug/*.apk
+          cp android-permission-check/app/build/outputs/apk/debug/app-debug.apk android-permission-check/GF-Permission-Check.apk
+          ls -l android-permission-check/GF-Permission-Check.apk
+          sha256sum android-permission-check/GF-Permission-Check.apk
       - uses: actions/upload-artifact@v4
         with:
           name: gf-permission-check-debug-apk
-          path: android-permission-check/app/build/outputs/apk/debug/*.apk
+          path: android-permission-check/GF-Permission-Check.apk
           if-no-files-found: error
 
   release:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    if: ${{ startsWith(github.ref, 'refs/tags/permission-check-v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -64,7 +67,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "permission-check-${{ github.run_number }}" ./*.apk \
+          TAG="${GITHUB_REF_NAME}"
+          case "$GITHUB_REF" in refs/tags/*) ;; *) TAG="permission-check-run-${{ github.run_number }}" ;; esac
+          gh release create "$TAG" ./GF-Permission-Check.apk \
             --repo "${{ github.repository }}" --prerelease \
-            --title "GF Permission Check (test app) build ${{ github.run_number }}" \
-            --notes "Test app only. Debug-signed. Not connected to any Guardian Flow data."
+            --title "GF Permission Check (test app) $TAG" \
+            --notes "Test app only. Signed with an automatic debug key that changes every build, so uninstall the old version before installing a new one. Not connected to any Guardian Flow data."
