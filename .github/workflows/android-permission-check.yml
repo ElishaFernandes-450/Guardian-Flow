@@ -1,0 +1,67 @@
+name: Android permission check app (test build)
+
+# Builds the small TEST app in android-permission-check/. Free: GitHub Actions is free for public repositories.
+# No secrets are used. The APK is signed with Android's automatic DEBUG key, only good for trying it on your own phone.
+on:
+  push:
+    paths:
+      - 'android-permission-check/**'
+      - '.github/workflows/android-permission-check.yml'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Also attach the APK to a public GitHub release (leave off unless the owner has said yes)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-permission-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build debug APK
+        run: gradle -p android-permission-check assembleDebug --no-daemon --stacktrace
+      - name: Show what was built
+        run: |
+          ls -l android-permission-check/app/build/outputs/apk/debug/
+          sha256sum android-permission-check/app/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gf-permission-check-debug-apk
+          path: android-permission-check/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gf-permission-check-debug-apk
+      - name: Publish pre-release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "permission-check-${{ github.run_number }}" ./*.apk \
+            --repo "${{ github.repository }}" --prerelease \
+            --title "GF Permission Check (test app) build ${{ github.run_number }}" \
+            --notes "Test app only. Debug-signed. Not connected to any Guardian Flow data."

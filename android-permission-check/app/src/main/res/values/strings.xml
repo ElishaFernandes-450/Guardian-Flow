@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GF Permission Check</string>
+    <string name="accessibility_label">GF Permission Check (test only)</string>
+    <string name="accessibility_description">Test only. This switch is only used to check whether Android lets this test app turn it on. It does not read or record anything on your screen.</string>
+    <string name="admin_description">Test only. Used to check whether Android lets this test app become a device administrator. It can only lock the screen.</string>
+</resources>
