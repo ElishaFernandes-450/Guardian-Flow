@@ -1,0 +1,83 @@
+package com.guardianflow.core.perm
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+
+/** What the child app needs, in the order we ask for it. */
+enum class Perm(val title: String, val why: String, val required: Boolean) {
+    NOTIFICATIONS("Notifications", "So the app can tell you and your parent when something needs attention.", true),
+    USAGE_ACCESS("Usage access", "Lets the app count how long apps are used. It does not read what is inside them.", true),
+    OVERLAY("Display over other apps", "Lets the app show a friendly 'time is up' screen on top of other apps.", true),
+    BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
+    DEVICE_ADMIN("Device administrator", "Makes it harder to remove the app by accident. Optional.", false),
+}
+
+object PermissionChecks {
+    fun isGranted(context: Context, perm: Perm, adminReceiver: ComponentName? = null): Boolean = when (perm) {
+        Perm.NOTIFICATIONS ->
+            if (Build.VERSION.SDK_INT >= 33)
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            else true
+        Perm.USAGE_ACCESS -> usageAccessGranted(context)
+        Perm.OVERLAY -> Settings.canDrawOverlays(context)
+        Perm.BATTERY -> {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }
+        Perm.DEVICE_ADMIN -> {
+            if (adminReceiver == null) false
+            else {
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                dpm.isAdminActive(adminReceiver)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun usageAccessGranted(context: Context): Boolean {
+        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= 29)
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+        else
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Required permissions that are still off. */
+    fun missingRequired(context: Context, adminReceiver: ComponentName? = null): List<Perm> =
+        Perm.values().filter { it.required && !isGranted(context, it, adminReceiver) }
+
+    /** The settings page where the person can switch this permission on. */
+    fun settingsIntent(context: Context, perm: Perm, adminReceiver: ComponentName? = null): Intent {
+        val i = when (perm) {
+            Perm.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            Perm.USAGE_ACCESS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                .setData(Uri.parse("package:${context.packageName}"))
+            Perm.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                .setData(Uri.parse("package:${context.packageName}"))
+            Perm.BATTERY -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:${context.packageName}"))
+            Perm.DEVICE_ADMIN -> Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminReceiver)
+                .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "Guardian Flow Kids asks for this to make the app harder to remove by accident.")
+        }
+        return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /** The app's own info page. This is where "Allow restricted settings" lives on newer Android. */
+    fun appInfoIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}

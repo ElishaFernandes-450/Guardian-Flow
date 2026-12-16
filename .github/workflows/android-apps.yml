@@ -1,0 +1,70 @@
+name: Guardian Flow Android apps (demo builds)
+
+# Builds the two DEMO apps in android/ (Guardian Flow Kids and Guardian Flow parent),
+# runs the unit tests and Android lint. Free: GitHub Actions is free for public repositories.
+# No secrets are used. APKs are signed with Android's automatic DEBUG key: only for trying on your own phones.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apps.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Accept Android SDK licences (the build machine already has the SDK)
+        run: |
+          SDKM="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Unit tests
+        run: gradle -p android :core:testDebugUnitTest --no-daemon --stacktrace
+      - name: Build both debug APKs
+        run: gradle -p android :child:assembleDebug :parent:assembleDebug --no-daemon --stacktrace
+      - name: Android lint (report only, does not stop the build)
+        continue-on-error: true
+        run: gradle -p android :child:lintDebug :parent:lintDebug --no-daemon
+      - name: Name and fingerprint the APKs
+        run: |
+          mkdir -p out
+          cp android/child/build/outputs/apk/debug/child-debug.apk "out/GF-Kids-demo.apk"
+          cp android/parent/build/outputs/apk/debug/parent-debug.apk "out/GF-Parent-demo.apk"
+          ls -l out
+          sha256sum out/*.apk | tee out/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gf-kids-demo-apk
+          path: out/GF-Kids-demo.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gf-parent-demo-apk
+          path: out/GF-Parent-demo.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gf-test-and-lint-reports
+          path: |
+            android/core/build/reports/tests/**
+            android/child/build/reports/lint-results-debug.*
+            android/parent/build/reports/lint-results-debug.*
+            out/SHA256.txt
+          if-no-files-found: warn

@@ -1,0 +1,56 @@
+package com.guardianflow.child
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import com.guardianflow.core.theme.GfTheme
+
+class MainActivity : ComponentActivity() {
+    private var resumeTick by mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+        val prefs = getSharedPreferences("gf_child_demo", Context.MODE_PRIVATE)
+        val admin = ComponentName(this, GfAdminReceiver::class.java)
+        setContent {
+            GfTheme {
+                ChildApp(
+                    prefs = prefs,
+                    adminReceiver = admin,
+                    resumeTick = resumeTick,
+                    requestNotifications = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick += 1
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        @Suppress("DEPRECATION")
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        resumeTick += 1
+    }
+}
