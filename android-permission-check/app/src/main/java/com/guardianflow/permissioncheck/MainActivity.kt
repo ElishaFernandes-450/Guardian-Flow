@@ -187,7 +187,7 @@ class MainActivity : Activity() {
     private fun installSource(): String {
         val src = try {
             if (Build.VERSION.SDK_INT >= 30) {
-                packageManager.getInstallSourceInfo(packageName).installingPackage
+                packageManager.getInstallSourceInfo(packageName).installingPackageName
             } else {
                 legacyInstaller()
             }
