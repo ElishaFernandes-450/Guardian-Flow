@@ -46,6 +46,12 @@ create function t.n(p_sql text) returns bigint language plpgsql as $$
 declare r bigint; begin execute 'select count(*) from (' || p_sql || ') q' into r; return r; end $$;
 create function t.affected(p_sql text) returns bigint language plpgsql as $$
 declare r bigint; begin execute p_sql; get diagnostics r = row_count; return r; end $$;
+-- Test-only: approve every pending phone as if a parent had typed the PIN (guardian approval is tested for real in 06).
+create function t.force_approve() returns void language sql security definer set search_path = '' as $f$
+  update public.devices d set approved_at = now(),
+    approved_by = (select fm.user_id from public.family_members fm where fm.family_id = d.family_id and fm.role in ('admin','parent') order by fm.created_at limit 1)
+   where d.status = 'pending' and d.approved_at is null;
+$f$;
 grant execute on all functions in schema t to anon, authenticated;
 
 do $$
@@ -148,7 +154,7 @@ begin
   perform t.login(d1);
   r := public.redeem_pairing_code('WRONGCODE1', 'Mia phone', 'android');
   perform t.ok((r ->> 'ok')::boolean is false and r ->> 'error' = 'invalid_or_expired_code', 'wrong code is rejected');
-  r := public.redeem_pairing_code(lower(substr(code,1,5) || '-' || substr(code,6)), 'Mia phone', 'android', 'Pixel 8', '15', '1.0.0'); r := public.confirm_device_pairing();
+  r := public.redeem_pairing_code(lower(substr(code,1,5) || '-' || substr(code,6)), 'Mia phone', 'android', 'Pixel 8', '15', '1.0.0'); perform t.force_approve(); r := public.confirm_device_pairing();
   perform t.ok((r ->> 'ok')::boolean is true and (r ->> 'child_id')::uuid = mia, 'valid code (lower-case, dashed) links the device to Mia');
   perform t.fails(format('select public.redeem_pairing_code(%L, ''again'', ''android'')', code), 'an already-linked device session cannot pair again', '%already_linked%');
   perform t.logout();
@@ -170,7 +176,7 @@ begin
 
   update public.device_pairing_codes set expires_at = now() - interval '1 minute' where child_id = leo;
   perform t.login(d6);
-  r := public.redeem_pairing_code(code, 'Leo tablet', 'ios'); r := public.confirm_device_pairing();
+  r := public.redeem_pairing_code(code, 'Leo tablet', 'ios'); perform t.force_approve(); r := public.confirm_device_pairing();
   perform t.ok((r ->> 'ok')::boolean is false, 'an expired pairing code is rejected');
   perform t.logout();
   perform t.login(ua);
@@ -188,7 +194,7 @@ begin
   perform t.logout();
   insert into auth.users (id, is_anonymous) values ('00000000-0000-0000-0000-0000000000d7', true);
   perform t.login('00000000-0000-0000-0000-0000000000d7');
-  r := public.redeem_pairing_code(code, 'Mia tablet', 'android'); r := public.confirm_device_pairing();
+  r := public.redeem_pairing_code(code, 'Mia tablet', 'android'); perform t.force_approve(); r := public.confirm_device_pairing();
   perform t.ok((r ->> 'ok')::boolean is true, 'a child can have several devices');
   perform t.logout();
   perform t.ok((select count(*) from public.devices where child_id = mia and status = 'active') = 2, 'Mia now has two active devices');
@@ -402,9 +408,9 @@ begin
   perform t.login(ub);
   select pairing_code into code from public.create_pairing_code(zed);
   perform t.logout();
-  perform t.login(d3); r := public.redeem_pairing_code(code, 'B1', 'android'); r := public.confirm_device_pairing(); perform t.ok((r ->> 'ok')::boolean, 'family B device 1 paired'); perform t.logout();
+  perform t.login(d3); r := public.redeem_pairing_code(code, 'B1', 'android'); perform t.force_approve(); r := public.confirm_device_pairing(); perform t.ok((r ->> 'ok')::boolean, 'family B device 1 paired'); perform t.logout();
   perform t.login(ub); select pairing_code into code from public.create_pairing_code(zed); perform t.logout();
-  perform t.login(d4); r := public.redeem_pairing_code(code, 'B2', 'android'); r := public.confirm_device_pairing(); perform t.ok((r ->> 'ok')::boolean, 'family B device 2 paired'); perform t.logout();
+  perform t.login(d4); r := public.redeem_pairing_code(code, 'B2', 'android'); perform t.force_approve(); r := public.confirm_device_pairing(); perform t.ok((r ->> 'ok')::boolean, 'family B device 2 paired'); perform t.logout();
   perform t.login(ub); select pairing_code into code from public.create_pairing_code(zed); perform t.logout();
   perform t.login(d5); r := public.redeem_pairing_code(code, 'B3', 'android');
   perform t.ok(r ->> 'error' = 'device_limit_reached', 'free plan device limit is enforced'); perform t.logout();

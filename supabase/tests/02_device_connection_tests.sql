@@ -10,7 +10,7 @@ begin
   perform t.login(parent); select pairing_code into code from public.create_pairing_code(child, replaces); perform t.logout();
   perform t.login(dev);
   r := public.redeem_pairing_code(code, nm, 'android', 'Pixel', '15', '1.0', install);
-  if (r ->> 'ok')::boolean then r := public.confirm_device_pairing(); end if;
+  if (r ->> 'ok')::boolean then perform t.force_approve(); r := public.confirm_device_pairing(); end if;
   perform t.logout();
   return r;
 end $$;
@@ -39,7 +39,7 @@ begin
   perform t.login(e1);
   r := public.redeem_pairing_code(code, 'Kid phone', 'android', 'Pixel 8', '15', '1.0', 'install-e1-0123456789abcdef');
   perform t.ok((r ->> 'ok')::boolean and (r ->> 'pending')::boolean, 'redeem returns a pending request, not a link');
-  perform t.ok(r ->> 'child_name' = 'Kid' and r ->> 'family_name' is not null and r ->> 'pin' ~ '^[0-9]{4}$', 'child device receives who is asking (child, family, PIN) to show its consent screen');
+  perform t.ok(r ->> 'child_name' = 'Kid' and r ->> 'family_name' is not null and r ->> 'pin' ~ '^[0-9]{6}$', 'child device receives who is asking (child, family, PIN) to show its consent screen');
   pin := r ->> 'pin'; dev := (r ->> 'device_id')::uuid;
   perform t.ok(t.n('select 1 from public.children') = 0, 'pending device cannot read any child profile');
   perform t.ok(t.n('select 1 from public.app_rules') = 0 and t.n('select 1 from public.schedules') = 0, 'pending device cannot read rules or schedules');
@@ -50,7 +50,7 @@ begin
   perform t.ok(not exists (select 1 from public.family_members where user_id = e1), 'no family membership exists before confirmation');
 
   perform t.login(pa);
-  perform t.ok((select status from public.devices where id = dev) = 'pending' and (select pairing_pin from public.devices where id = dev) = pin, 'parent sees the pending device and the same PIN to compare');
+  perform t.ok((select status from public.devices where id = dev) = 'pending' and (select pairing_pin from public.devices where id = dev) is null, 'parent sees the pending device but no PIN is stored in the clear');
   perform t.ok(public.device_connection_state('pending', null) = 'pending', 'state: pending');
   perform t.logout();
   perform t.login(pb);
@@ -74,7 +74,7 @@ begin
 
   -- ============ C. confirmation on the device grants access
   perform t.login(e1);
-  r := public.confirm_device_pairing();
+  perform t.force_approve(); r := public.confirm_device_pairing();
   perform t.ok((r ->> 'ok')::boolean and (r ->> 'child_id')::uuid = kid, 'on-device confirmation links the device');
   perform t.ok(t.n('select 1 from public.children') = 1, 'confirmed device reads only its own child');
   perform t.logout();

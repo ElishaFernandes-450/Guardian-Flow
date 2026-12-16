@@ -66,6 +66,19 @@ export async function cancelPairingRequestAction(deviceId: string): Promise<Acti
   return error ? fail(friendlyError(error)) : ok(undefined, 'Link request cancelled.');
 }
 
+/** A parent types the 6-digit PIN shown on the child's phone. The database checks the PIN, counts wrong tries and records who approved. */
+export async function approveDevicePairingAction(deviceId: string, pin: string): Promise<ActionResult> {
+  const a = await actionStaff(); if (!a || !uuid.safeParse(deviceId).success) return fail(NOT_ALLOWED);
+  const p = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit PIN shown on the phone').safeParse(pin); if (!p.success) return fail(p.error.issues[0]!.message);
+  const { data, error } = await a.supabase.rpc('approve_device_pairing', { p_device_id: deviceId, p_pin: p.data });
+  if (error) return fail(friendlyError(error));
+  const r = (data ?? {}) as { ok?: boolean; error?: string; attempts_left?: number };
+  if (r.ok) return ok(undefined, 'Approved. Now ask the child to tap Confirm on the phone.');
+  if (r.error === 'wrong_pin') return fail(`That PIN is wrong. ${r.attempts_left ?? 0} ${r.attempts_left === 1 ? 'try' : 'tries'} left.`);
+  if (r.error === 'too_many_attempts') return fail('Too many wrong PINs. The request was cancelled. Create a new code and start again.');
+  return fail('That request has expired or was already handled.');
+}
+
 export async function renameDeviceAction(id: string, name: string): Promise<ActionResult> {
   const a = await actionStaff(); if (!a || !uuid.safeParse(id).success) return fail(NOT_ALLOWED);
   const p = z.string().trim().min(1, 'Enter a name').max(60).safeParse(name); if (!p.success) return fail(p.error.issues[0]!.message);

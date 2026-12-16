@@ -64,7 +64,7 @@ begin
 
   -- device command + notification handling (needs an active device)
   perform t.login(p); select pairing_code into code from public.create_pairing_code(kid); perform t.logout();
-  perform t.login(dv); perform public.redeem_pairing_code(code, 'Phone', 'android'); perform public.confirm_device_pairing(); perform t.logout();
+  perform t.login(dv); perform public.redeem_pairing_code(code, 'Phone', 'android'); perform t.force_approve(); perform public.confirm_device_pairing(); perform t.logout();
   perform t.login(p);
   insert into public.device_commands (family_id, child_id, device_id, command, created_by) values (fa, kid, (select id from public.devices where auth_user_id = dv), 'lock', p) returning id into cmd;
   perform t.ok(cmd is not null, 'web: lock command is queued');

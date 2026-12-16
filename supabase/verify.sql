@@ -7,10 +7,10 @@ checks as (
   select 1 as n, 'Every public table has Row Level Security on' as check_name,
          coalesce((select string_agg(relname, ', ') from pub_tables where not relrowsecurity), 'none missing') as detail,
          not exists (select 1 from pub_tables where not relrowsecurity) as ok
-  union all select 2, 'Expected tables exist (24)', (select count(*)::text from pub_tables), (select count(*) from pub_tables) = 24
-  union all select 3, 'Every table except pairing_attempts has at least one policy',
-         coalesce((select string_agg(t.relname, ', ') from pub_tables t where t.relname <> 'pairing_attempts' and not exists (select 1 from pg_policy p where p.polrelid = t.oid)), 'none missing'),
-         not exists (select 1 from pub_tables t where t.relname <> 'pairing_attempts' and not exists (select 1 from pg_policy p where p.polrelid = t.oid))
+  union all select 2, 'Expected tables exist (25)', (select count(*)::text from pub_tables), (select count(*) from pub_tables) = 25
+  union all select 3, 'Every table except pairing_attempts and device_pairing_secrets has at least one policy',
+         coalesce((select string_agg(t.relname, ', ') from pub_tables t where t.relname not in ('pairing_attempts', 'device_pairing_secrets') and not exists (select 1 from pg_policy p where p.polrelid = t.oid)), 'none missing'),
+         not exists (select 1 from pub_tables t where t.relname not in ('pairing_attempts', 'device_pairing_secrets') and not exists (select 1 from pg_policy p where p.polrelid = t.oid))
   union all select 4, 'Signed-out visitors (anon) have NO table privileges',
          coalesce((select string_agg(distinct table_name, ', ') from information_schema.role_table_grants where table_schema = 'public' and grantee = 'anon'), 'none'),
          not exists (select 1 from information_schema.role_table_grants where table_schema = 'public' and grantee = 'anon')
@@ -49,5 +49,11 @@ checks as (
   union all select 16, 'No row-changing helper (guard_/clean_/expire_) is callable by signed-in users',
          coalesce((select string_agg(proname, ', ') from pub_funcs where proname ~ '^(guard_|clean_|expire_)' and has_function_privilege('authenticated', oid, 'execute')), 'none'),
          not exists (select 1 from pub_funcs where proname ~ '^(guard_|clean_|expire_)' and has_function_privilege('authenticated', oid, 'execute'))
+  union all select 17, 'Migration 0010 applied (a parent must approve every phone; PINs not stored in the clear)',
+         (select count(*)::text from public.devices where pairing_pin is not null),
+         exists (select 1 from pub_funcs where proname = 'approve_device_pairing' and has_function_privilege('authenticated', oid, 'execute'))
+           and not exists (select 1 from pub_funcs where proname = 'approve_device_pairing' and has_function_privilege('anon', oid, 'execute'))
+           and not exists (select 1 from public.devices where pairing_pin is not null)
+           and not has_table_privilege('authenticated', 'public.device_pairing_secrets', 'select')
 )
 select n, check_name, ok, detail from checks order by n;

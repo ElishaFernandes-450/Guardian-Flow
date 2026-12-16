@@ -29,7 +29,7 @@ export default async function ChildrenPage() {
     id: d.id, child_id: d.child_id, name: d.name, platform: d.platform, model: d.model, os_version: d.os_version, app_version: d.app_version,
     battery_level: d.battery_level, lastSeen: relativeTime(d.last_seen_at, now),
     online: d.status === 'active' && !!d.last_seen_at && now - new Date(d.last_seen_at).getTime() < 5 * 60_000, pendingCommand: pending.get(d.id) ?? null,
-    status: d.status === 'pending' ? 'pending' : 'active', pin: d.status === 'pending' ? d.pairing_pin : null, pendingExpiresAt: d.status === 'pending' ? d.pending_expires_at : null,
+    status: d.status === 'pending' ? 'pending' : 'active', approved: d.status === 'pending' && !!d.approved_at, pendingExpiresAt: d.status === 'pending' ? d.pending_expires_at : null,
     inventory: d.status === 'active' ? deriveInventoryState(d.confirmed_at, d.inventory_finalized_at, now) : null,
   }));
 

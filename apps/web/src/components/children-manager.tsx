@@ -2,7 +2,7 @@
 import { Battery, Clock, Lock, Pencil, Plus, QrCode, RefreshCw, Smartphone, Tablet, Trash2, Unlock, Unplug, MapPin } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { addChildAction, cancelPairingRequestAction, createPairingCodeAction, deleteChildAction, renameDeviceAction, revokeDeviceAction, sendDeviceCommandAction, setLocationSharingAction, updateChildAction } from '@/actions/children';
+import { addChildAction, approveDevicePairingAction, cancelPairingRequestAction, createPairingCodeAction, deleteChildAction, renameDeviceAction, revokeDeviceAction, sendDeviceCommandAction, setLocationSharingAction, updateChildAction } from '@/actions/children';
 import { Alert, Avatar, Badge, Button, Card, CardBody, ConfirmDialog, Dialog, EmptyState, Field, Input, Switch, Table, Td, Th, Tr } from '@/components/ui';
 import { useAction } from '@/lib/use-action';
 import { cn, formatDuration } from '@/lib/utils';
@@ -13,7 +13,7 @@ export interface DeviceView {
   id: string; child_id: string; name: string; platform: 'android' | 'ios'; model: string | null; os_version: string | null;
   app_version: string | null; battery_level: number | null; lastSeen: string; online: boolean; pendingCommand: 'lock' | 'unlock' | null;
   /** 'pending' = the device has entered a code and must still confirm on its own screen. */
-  status: 'pending' | 'active'; pin: string | null; pendingExpiresAt: string | null; inventory: InventoryState | null;
+  status: 'pending' | 'active'; approved: boolean; pendingExpiresAt: string | null; inventory: InventoryState | null;
 }
 interface PairTarget { child: ChildView; replaces: DeviceView | null }
 export interface ChildView extends Child { age: number | null; todaySeconds: number }
@@ -190,21 +190,30 @@ function Countdown({ expiresAt }: { expiresAt: string | null }) {
   return <span className={cn('tabular-nums', left === 0 && 'text-danger')}>{left === 0 ? 'expired' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`}</span>;
 }
 
-/** A device has entered the code and is waiting for the person holding it to confirm. The parent compares the PIN and can cancel; only the device can confirm. */
+/** The parent types the 6-digit PIN shown on the phone to approve it. Nothing joins until a parent approves AND the phone confirms. */
+function ApproveBox({ device }: { device: DeviceView }) {
+  const [pin, setPin] = useState('');
+  const approve = useAction(approveDevicePairingAction, { onSuccess: () => setPin('') });
+  const valid = /^\d{6}$/.test(pin);
+  if (device.approved) return <p className="mt-3 text-sm font-medium text-success">Approved. Ask whoever holds the phone to tap <strong>Confirm</strong> on its screen.</p>;
+  return (
+    <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (valid) approve.run(device.id, pin); }}>
+      <Field label="PIN shown on the phone">
+        <Input inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} placeholder="6 digits" aria-label="6-digit PIN shown on the phone" />
+      </Field>
+      <Button type="submit" size="sm" disabled={!valid} loading={approve.pending}>Approve phone</Button>
+    </form>
+  );
+}
+
+/** A phone has used a code and is waiting for a parent. The parent checks it is the right phone, types the PIN, and can cancel. */
 function PendingRequest({ device, childName }: { device: DeviceView; childName: string }) {
   const cancel = useAction(cancelPairingRequestAction);
   return (
     <div className="mx-5 mb-4 mt-2 rounded-2xl border border-warning/40 bg-warning/8 p-4" role="status">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm font-semibold"><Clock className="h-4 w-4 text-warning" />Waiting for confirmation on the device</p>
-          <p className="mt-1 text-sm text-muted">“{device.name}”{device.model ? ` (${device.model})` : ''} asked to link to {childName}. Ask whoever holds it to tap <strong>Confirm</strong> on its screen. <Countdown expiresAt={device.pendingExpiresAt} /></p>
-        </div>
-        <div className="text-center">
-          <p className="font-mono text-3xl font-semibold tracking-[0.3em] tabular-nums" aria-label={`PIN ${device.pin ?? ''}`}>{device.pin ?? '••••'}</p>
-          <p className="text-xs text-muted">must match the device</p>
-        </div>
-      </div>
+      <p className="flex items-center gap-2 text-sm font-semibold"><Clock className="h-4 w-4 text-warning" />{device.approved ? 'Approved: waiting for the phone to confirm' : 'A phone wants to join: your approval is needed'}</p>
+      <p className="mt-1 text-sm text-muted">“{device.name}”{device.model ? ` (${device.model})` : ''} asked to link to {childName}. Only approve it if you are holding that phone and it is the right one. <Countdown expiresAt={device.pendingExpiresAt} /></p>
+      <ApproveBox device={device} />
       <div className="mt-3 flex justify-end"><Button variant="outline" size="sm" loading={cancel.pending} onClick={() => cancel.run(device.id)}>Cancel request</Button></div>
     </div>
   );
@@ -226,16 +235,15 @@ function PairDialog({ target, pending, onClose }: { target: PairTarget | null; p
   const request = pending[0] ?? null;
   return (
     <Dialog open={!!child} onClose={onClose} title={replaces ? `Reconnect ${replaces.name}` : `Link a device to ${child?.name}`}
-      description={request ? 'A device has used the code. Finish on the device.' : 'Enter this one-time code in the Guardian Flow child app on the device.'}>
+      description={request ? 'A phone has used the code. Approve it here, then finish on the phone.' : 'Enter this one-time code in the Guardian Flow child app on the device.'}>
       <div className="space-y-4 text-center">
         {request ? (
           <>
-            <div className="rounded-2xl border border-warning/40 bg-warning/8 px-4 py-6">
-              <p className="text-sm text-muted">“{request.name}” is asking to link. The device shows a 4-digit PIN; it must match:</p>
-              <p className="mt-2 font-mono text-5xl font-semibold tracking-[0.3em] tabular-nums" aria-live="polite">{request.pin ?? '••••'}</p>
-              <p className="mt-2 text-sm text-muted">Then tap <strong>Confirm</strong> on the device. <Countdown expiresAt={request.pendingExpiresAt} /></p>
+            <div className="rounded-2xl border border-warning/40 bg-warning/8 px-4 py-6 text-left">
+              <p className="text-sm text-muted">“{request.name}”{request.model ? ` (${request.model})` : ''} is asking to link. Check it is the right phone, then type the 6-digit PIN it shows. <Countdown expiresAt={request.pendingExpiresAt} /></p>
+              <ApproveBox device={request} />
             </div>
-            <p className="text-left text-sm text-muted">If the PIN is different, or you do not recognise the device, cancel the request.</p>
+            <p className="text-left text-sm text-muted">If you do not recognise the phone, cancel the request.</p>
           </>
         ) : (
           <>
@@ -245,7 +253,7 @@ function PairDialog({ target, pending, onClose }: { target: PairTarget | null; p
             </div>
             <ul className="space-y-1 text-left text-sm text-muted">
               <li>• The code works once and expires after 15 minutes.</li>
-              <li>• After the code is entered, the device shows a PIN and asks the person holding it to confirm. Nothing is linked until they do.</li>
+              <li>• After the code is entered, the phone shows a 6-digit PIN. You type it here to approve; then the person holding the phone taps Confirm. Nothing is linked until both happen.</li>
               <li>• Generating a new code cancels any earlier unused one.</li>
               {replaces && <li>• This replaces “{replaces.name}” once the new device is confirmed.</li>}
             </ul>

@@ -24,7 +24,7 @@ export interface Device {
   model: string | null; os_version: string | null; app_version: string | null;
   status: 'pending' | 'active' | 'revoked'; battery_level: number | null; last_seen_at: string | null;
   linked_at: string; revoked_at: string | null;
-  pairing_pin: string | null; pending_expires_at: string | null; confirmed_at: string | null; inventory_finalized_at: string | null;
+  pairing_pin: string | null; approved_at: string | null; pending_expires_at: string | null; confirmed_at: string | null; inventory_finalized_at: string | null;
 }
 export interface DeviceCommand {
   id: string; device_id: string; child_id: string; command: 'lock' | 'unlock';
