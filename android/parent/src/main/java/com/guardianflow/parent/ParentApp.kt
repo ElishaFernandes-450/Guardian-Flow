@@ -4,6 +4,12 @@ import android.content.SharedPreferences
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,9 +91,9 @@ private sealed class Route {
     object Children : Route()
     object Alerts : Route()
     object Settings : Route()
+    object Controls : Route()
     object AddChild : Route()
     data class Approve(val childName: String, val pin: String) : Route()
-    data class Detail(val childId: String) : Route()
 }
 
 @Composable
@@ -115,12 +121,11 @@ fun ParentApp(prefs: SharedPreferences) {
                     prefs.edit().putBoolean("signed_in", true).apply()
                     route = Route.Children
                 }
-                Route.Children, Route.Alerts, Route.Settings -> MainTabs(
+                Route.Children, Route.Alerts, Route.Settings, Route.Controls -> MainTabs(
                     current = r,
                     onTab = { route = it },
                     kids = kids,
                     onAdd = { route = Route.AddChild },
-                    onOpen = { route = Route.Detail(it) },
                     onReset = {
                         prefs.edit().clear().apply()
                         kids.clear(); kids.addAll(DemoData.children())
@@ -145,14 +150,6 @@ fun ParentApp(prefs: SharedPreferences) {
                     },
                     onCancel = { route = Route.Children },
                 )
-                is Route.Detail -> {
-                    val child = kids.firstOrNull { it.id == r.childId }
-                    if (child != null) {
-                        DetailScreen(child) { route = Route.Children }
-                    } else {
-                        LaunchedEffect(Unit) { route = Route.Children }
-                    }
-                }
             }
         }
     }
@@ -235,22 +232,25 @@ private fun MainTabs(
     onTab: (Route) -> Unit,
     kids: List<DemoChild>,
     onAdd: () -> Unit,
-    onOpen: (String) -> Unit,
     onReset: () -> Unit,
 ) {
+    var selected by remember { mutableIntStateOf(0) }
+    val locked = remember { mutableStateMapOf<String, Boolean>() }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (current) {
                 Route.Alerts -> AlertsScreen(kids)
                 Route.Settings -> SettingsScreen(onReset)
-                else -> ChildrenScreen(kids, onAdd, onOpen)
+                Route.Controls -> ControlsScreen()
+                else -> ScreenTimeScreen(kids, selected.coerceIn(0, kids.size - 1), { selected = it }, onAdd, locked)
             }
         }
         Row(
-            Modifier.fillMaxWidth().background(GfColors.Surface).navigationBarsPadding().padding(vertical = 8.dp),
+            Modifier.fillMaxWidth().background(Color(0xFFEAF1FA)).navigationBarsPadding().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            TabItem("Children", Icons.Filled.Face, current == Route.Children) { onTab(Route.Children) }
+            TabItem("Screen time", Icons.Filled.DateRange, current == Route.Children) { onTab(Route.Children) }
+            TabItem("Controls", Icons.Filled.Person, current == Route.Controls) { onTab(Route.Controls) }
             TabItem("Alerts", Icons.Filled.Notifications, current == Route.Alerts) { onTab(Route.Alerts) }
             TabItem("Settings", Icons.Filled.Settings, current == Route.Settings) { onTab(Route.Settings) }
         }
@@ -261,64 +261,209 @@ private fun MainTabs(
 private fun TabItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val c = if (selected) GfColors.Primary else GfColors.Muted
     Column(
-        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(26.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(50)).background(if (selected) Color(0xFFBFE0FF) else Color.Transparent)
+                .padding(horizontal = 18.dp, vertical = 4.dp)
+        ) { Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(24.dp)) }
         Text(label, color = c, style = MaterialTheme.typography.bodySmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
+private val pillColors = listOf(Color(0xFFE5484D), Color(0xFF1764E8), Color(0xFF12A36B), Color(0xFFD9820A))
+
+private val weekDays = listOf("Wed", "Thu", "Fri", "Sat", "Sun", "Mon", "Tue")
+
+/** Pretend week of minutes, ending with today's number. */
+private fun demoWeek(k: DemoChild): List<Int> {
+    val base = if (k.id == "demo-2") listOf(210, 160, 140, 230, 250, 175) else listOf(120, 80, 70, 150, 135, 90)
+    return base + k.screenTimeMinutesToday
+}
+
+private fun bigTime(minutes: Int): String = when {
+    minutes >= 60 && minutes % 60 == 0 -> "${minutes / 60}h"
+    minutes >= 60 -> "${minutes / 60}h ${minutes % 60}m"
+    else -> "$minutes min"
+}
+
 @Composable
-private fun ChildrenScreen(kids: List<DemoChild>, onAdd: () -> Unit, onOpen: (String) -> Unit) {
+private fun ScreenTimeScreen(
+    kids: List<DemoChild>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onAdd: () -> Unit,
+    locked: MutableMap<String, Boolean>,
+) {
+    val k = kids[selected]
+    val isLocked = locked[k.id] == true
+    val left = (k.dailyLimitMinutes - k.screenTimeMinutesToday).coerceAtLeast(0)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GfLogo(48.dp)
-            Spacer(Modifier.size(12.dp))
-            Column {
-                Text("Your family", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
-                Text("Demo family", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+        // child picker
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                kids.forEachIndexed { i, c ->
+                    val on = i == selected
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(if (on) GfColors.Surface else Color(0xFFE3EDF8))
+                            .clickable { onSelect(i) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(pillColors[i % pillColors.size]), contentAlignment = Alignment.Center) {
+                            Text(c.name.first().toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        Text(c.name.substringBefore(" ("), color = GfColors.Navy, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFE3EDF8)).clickable(onClick = onAdd)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) { Text("+ Add child", color = GfColors.Primary, style = MaterialTheme.typography.titleMedium) }
+            }
+            GfLogo(38.dp)
+        }
+
+        // big number card
+        Surface(shape = RoundedCornerShape(28.dp), color = GfColors.Surface, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(bigTime(k.screenTimeMinutesToday), fontSize = 44.sp, fontWeight = FontWeight.Medium, color = GfColors.Navy, letterSpacing = (-1).sp)
+                    Text("Time spent today", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    k.topApps.take(3).forEachIndexed { i, (name, mins) ->
+                        val h = (60 + (mins * 70 / (k.topApps.maxOf { it.second }.coerceAtLeast(1)))).dp
+                        Box(
+                            Modifier.width(40.dp).height(h).clip(RoundedCornerShape(50)).background(Color(0xFFE3EDF8)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(pillColors[i % pillColors.size]), contentAlignment = Alignment.Center) {
+                                Text(name.first().toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
-        kids.forEach { k -> ChildCard(k) { onOpen(k.id) } }
-        PrimaryButton("Add a child", onClick = onAdd)
+
+        // device card
+        Surface(shape = RoundedCornerShape(28.dp), color = GfColors.Surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 34.dp, height = 52.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1B2433)))
+                    Spacer(Modifier.size(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(k.deviceName.substringBefore(" (demo)"), style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
+                        Text(
+                            if (isLocked) "Locked" else if (left > 0) "${bigTime(left)} left" else "Time is up",
+                            style = MaterialTheme.typography.titleMedium, color = if (isLocked) GfColors.Bad else GfColors.Primary,
+                        )
+                    }
+                    if (!k.permissionsOk) StatusPill("Needs attention", Tone.Warn)
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE3EDF8))
+                        .clickable { locked[k.id] = !isLocked },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Lock, null, tint = GfColors.Navy, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (isLocked) "Unlock" else "Lock", color = GfColors.Navy, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Demo: the button only changes this screen. Nothing is really locked yet.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+            }
+        }
+
+        // week chart
+        Surface(shape = RoundedCornerShape(28.dp), color = GfColors.Surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Text("This week", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                Spacer(Modifier.height(12.dp))
+                val week = demoWeek(k)
+                val top = week.max().coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth().height(130.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                    week.forEachIndexed { i, m ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                            Box(
+                                Modifier.width(30.dp).height((90 * m / top + 6).dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (i == week.lastIndex) GfColors.Primary else Color(0xFFBFE0FF))
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(weekDays[i], style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("Most used today", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                Spacer(Modifier.height(6.dp))
+                if (k.topApps.isEmpty()) Text("Nothing yet.", color = GfColors.Muted)
+                k.topApps.forEachIndexed { i, (n, m) ->
+                    Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(30.dp).clip(CircleShape).background(pillColors[i % pillColors.size]), contentAlignment = Alignment.Center) {
+                            Text(n.first().toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.size(12.dp))
+                        Text(n, Modifier.weight(1f), color = GfColors.Ink)
+                        Text(DemoData.minutesText(m), color = GfColors.Muted)
+                    }
+                }
+            }
+        }
+
+        // limits and schedules
+        Surface(shape = RoundedCornerShape(28.dp), color = GfColors.Surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Filled.Settings, Tone.Info, 42.dp)
+                    Spacer(Modifier.size(14.dp))
+                    Column {
+                        Text("Time limits", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                        Text("Daily limit ${DemoData.minutesText(k.dailyLimitMinutes)}", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+                    }
+                }
+                Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Filled.DateRange, Tone.Info, 42.dp)
+                    Spacer(Modifier.size(14.dp))
+                    Column {
+                        Text("Schedules", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                        Text("Bedtime ${k.bedtime}", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+                    }
+                }
+            }
+        }
+        Text("Pretend numbers. Changing limits and schedules comes later.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
     }
 }
 
 @Composable
-private fun ChildCard(k: DemoChild, onClick: () -> Unit) {
-    GfCard(modifier = Modifier.clickable(onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(Icons.Filled.Face, Tone.Info, 48.dp)
-            Spacer(Modifier.size(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(k.name, style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-                Text(k.deviceName, style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+private fun ControlsScreen() {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenTitle("Controls", "Things you will be able to manage. Not built yet in this demo.")
+        Surface(shape = RoundedCornerShape(28.dp), color = GfColors.Surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                listOf(
+                    "App approvals" to "Choose which apps can be used",
+                    "Websites" to "Website and browser rules",
+                    "Rules for each child" to "Limits and bedtime",
+                ).forEach { (t, d) ->
+                    Column(Modifier.padding(vertical = 12.dp)) {
+                        Text(t, style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                        Text(d, style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+                    }
+                }
             }
-            StatusPill(if (k.permissionsOk) "All set" else "Needs attention", if (k.permissionsOk) Tone.Good else Tone.Warn)
         }
-        Spacer(Modifier.height(14.dp))
-        UsageBar(k)
     }
-}
-
-@Composable
-private fun UsageBar(k: DemoChild) {
-    val frac = (k.screenTimeMinutesToday.toFloat() / k.dailyLimitMinutes.toFloat()).coerceIn(0f, 1f)
-    Row {
-        Text("Today ${DemoData.minutesText(k.screenTimeMinutesToday)}", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink, modifier = Modifier.weight(1f))
-        Text("of ${DemoData.minutesText(k.dailyLimitMinutes)}", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
-    }
-    Spacer(Modifier.height(8.dp))
-    LinearProgressIndicator(
-        progress = { frac },
-        modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
-        color = if (frac > 0.9f) GfColors.Warn else GfColors.Primary,
-        trackColor = GfColors.SoftBlue,
-    )
 }
 
 @Composable
@@ -360,48 +505,6 @@ private fun SettingsScreen(onReset: () -> Unit) {
             InfoRow(Icons.Filled.Phone, "Honest limits", "No app can promise to be unbreakable. Guardian Flow is a helper for families, and works differently on different phones.")
         }
         SecondaryButton("Start the demo over", onClick = onReset)
-    }
-}
-
-// ───────────────────────── Child detail ─────────────────────────
-
-@Composable
-private fun DetailScreen(k: DemoChild, onBack: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        BackRow(onBack)
-        ScreenTitle(k.name, k.deviceName)
-        GfCard { UsageBar(k) }
-        GfCard {
-            Text("Most used today", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(8.dp))
-            if (k.topApps.isEmpty()) Text("Nothing yet.", color = GfColors.Muted)
-            k.topApps.forEach { (n, m) ->
-                Row(Modifier.padding(vertical = 4.dp)) {
-                    Text(n, Modifier.weight(1f), color = GfColors.Ink)
-                    Text(DemoData.minutesText(m), color = GfColors.Muted)
-                }
-            }
-        }
-        GfCard {
-            Text("Rules", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(8.dp))
-            Row { Text("Daily limit", Modifier.weight(1f), color = GfColors.Ink); Text(DemoData.minutesText(k.dailyLimitMinutes), color = GfColors.Muted) }
-            Spacer(Modifier.height(4.dp))
-            Row { Text("Bedtime", Modifier.weight(1f), color = GfColors.Ink); Text(k.bedtime, color = GfColors.Muted) }
-            Spacer(Modifier.height(8.dp))
-            Text("Changing rules is not available in the demo yet.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
-        }
-        GfCard {
-            InfoRow(
-                if (k.permissionsOk) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                "Child app switches",
-                if (k.permissionsOk) "All switches are on." else "One or more switches are off on the phone.",
-                if (k.permissionsOk) Tone.Good else Tone.Warn,
-            )
-        }
     }
 }
 
