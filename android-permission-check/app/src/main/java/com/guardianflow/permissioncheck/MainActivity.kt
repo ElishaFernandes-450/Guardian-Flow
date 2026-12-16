@@ -49,12 +49,23 @@ class MainActivity : Activity() {
 
     private lateinit var checks: List<Check>
     private lateinit var content: LinearLayout
+
+    // Colours follow the phone's light/dark setting so text is never the same colour as the background.
+    private val night: Boolean
+        get() = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val bgColor get() = if (night) Color.rgb(0x12, 0x12, 0x12) else Color.WHITE
+    private val fgColor get() = if (night) Color.rgb(0xEE, 0xEE, 0xEE) else Color.rgb(0x11, 0x11, 0x11)
+    private val softColor get() = if (night) Color.rgb(0xB5, 0xB5, 0xB5) else Color.rgb(0x55, 0x55, 0x55)
+    private val goodColor get() = if (night) Color.rgb(0x5B, 0xD9, 0x82) else Color.rgb(0x1B, 0x7F, 0x3B)
+    private val badColor get() = if (night) Color.rgb(0xFF, 0x7A, 0x7A) else Color.rgb(0xB0, 0x2A, 0x2A)
     private val prefs by lazy { getSharedPreferences("gf_permission_check", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         checks = buildChecks()
         val scroll = ScrollView(this)
+        scroll.setBackgroundColor(bgColor)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(24), dp(16), dp(32))
@@ -236,12 +247,18 @@ class MainActivity : Activity() {
         content.addView(text("Guardian Flow permission check", 22f, bold = true))
         content.addView(text("Test app only. It is not connected to any family or any Guardian Flow account. " +
             "It checks what Android lets a guardian app switch on, and notices if something is switched off again.", 14f, topDp = 6))
-        content.addView(text(deviceFacts(), 14f, topDp = 12, color = Color.DKGRAY))
+        content.addView(text(deviceFacts(), 14f, topDp = 12, color = softColor))
+        content.addView(text("If Android says \"App was denied access\" or \"restricted\": tap the button below, then the three dots at the top right, " +
+            "then \"Allow restricted settings\", then come back and try again. That message is Android protecting you from apps installed from a file. " +
+            "It is exactly what we are testing.", 14f, topDp = 14, bold = true))
+        content.addView(button("Open this app's Android info page") {
+            launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        })
 
         for (c in checks) {
             val on = states[c.key] == true
             content.addView(text(c.title + "   " + if (on) "ON" else "OFF", 18f, bold = true, topDp = 20,
-                color = if (on) Color.rgb(0x1B, 0x7F, 0x3B) else Color.rgb(0xB0, 0x2A, 0x2A)))
+                color = if (on) goodColor else badColor))
             content.addView(text(c.why, 14f, topDp = 2))
             if (c.open != null && c.openLabel != null) {
                 content.addView(button(c.openLabel) { c.open.invoke() })
@@ -262,7 +279,7 @@ class MainActivity : Activity() {
         val log = prefs.getString("log", "") ?: ""
         content.addView(text(if (log.isBlank()) "Nothing yet." else log, 14f, topDp = 4))
         content.addView(text("Note: this test only notices changes when the app is opened. Noticing them in the background " +
-            "is something the real child app has to do, and it is tested separately.", 13f, topDp = 6, color = Color.DKGRAY))
+            "is something the real child app has to do, and it is tested separately.", 13f, topDp = 6, color = softColor))
 
         content.addView(button("Copy results") { copyResults(states) })
     }
@@ -282,7 +299,7 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun text(s: String, size: Float, bold: Boolean = false, topDp: Int = 0, color: Int = Color.BLACK): TextView =
+    private fun text(s: String, size: Float, bold: Boolean = false, topDp: Int = 0, color: Int = fgColor): TextView =
         TextView(this).apply {
             text = s
             textSize = size
