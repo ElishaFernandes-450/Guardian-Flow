@@ -35,6 +35,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Check the two server settings are present (never prints the key)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ]; then echo "SUPABASE_URL: set, host=$(echo "$SUPABASE_URL" | sed -E 's#^https://([^/]+).*#\1#')"; else echo "SUPABASE_URL: MISSING"; fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then k="$SUPABASE_ANON_KEY"; case "$k" in eyJ*) t=jwt-style;; sb_publishable_*) t=publishable;; sb_secret_*) t=SECRET-KEY-WRONG;; *) t=unknown;; esac; echo "SUPABASE_ANON_KEY: set, type=$t, length=${#k}"; else echo "SUPABASE_ANON_KEY: MISSING"; fi
       - name: Unit tests
         run: gradle -p android :core:testDebugUnitTest --no-daemon --stacktrace
       - name: Build both debug APKs
