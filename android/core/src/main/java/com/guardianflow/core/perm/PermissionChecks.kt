@@ -18,7 +18,7 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     USAGE_ACCESS("Usage access", "Lets the app count how long apps are used. It does not read what is inside them.", true),
     OVERLAY("Display over other apps", "Lets the app show a friendly 'time is up' screen on top of other apps.", true),
     BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
-    DEVICE_ADMIN("Device administrator", "Makes it harder to remove the app by accident. Optional.", false),
+    DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app. It cannot read anything on the phone.", true),
 }
 
 object PermissionChecks {

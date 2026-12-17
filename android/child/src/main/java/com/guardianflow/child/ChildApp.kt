@@ -382,79 +382,129 @@ private fun HomeScreen(
     onSyncNow: () -> Unit,
 ) {
     val context = LocalContext.current
+    val deps = remember { ChildDeps.get(context) }
     val missing = remember(resumeTick) { PermissionChecks.missingRequired(context, adminReceiver) }
-    val ok = missing.isEmpty()
     val child = prefs.getString("child_name", "") ?: ""
     val family = prefs.getString("family_name", "") ?: ""
+    var view by remember { mutableStateOf<SupervisedView?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(resumeTick) {
+        view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "")
+    }
     val lastSync = remember(resumeTick) { prefs.getLong("last_sync_ms", 0L) }
     val lastText = if (lastSync == 0L) "not yet"
     else Duration.ofMillis(System.currentTimeMillis() - lastSync).toMinutes().let { m -> if (m < 2) "just now" else if (m < 120) "$m min ago" else "${m / 60} h ago" }
+    val v = view
 
     Column(
         Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GfLogo(52.dp)
             Spacer(Modifier.size(12.dp))
-            Column {
-                Text("Guardian Flow Kids", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
+            Column(Modifier.weight(1f)) {
+                Text("Parental controls", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
                 Text(
-                    "Linked" + (if (child.isNotBlank()) " as $child" else "") + (if (family.isNotBlank()) " · $family family" else ""),
+                    "Supervised" + (if (child.isNotBlank()) " as $child" else "") + (if (family.isNotBlank()) " · $family family" else ""),
                     style = MaterialTheme.typography.bodySmall, color = GfColors.Muted,
                 )
             }
-        }
-        GfCard(
-            tint = if (ok) GfColors.GoodSoft else GfColors.WarnSoft,
-            borderColor = if (ok) GfColors.GoodSoft else GfColors.WarnSoft,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, if (ok) Tone.Good else Tone.Warn, 52.dp)
-                Spacer(Modifier.size(14.dp))
-                Column {
-                    Text(if (ok) "All set" else "Needs attention", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
-                    Text(
-                        if (ok) "Everything this app needs is switched on."
-                        else "Please switch on: " + missing.joinToString { it.title },
-                        style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
-                    )
+            Box {
+                TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 24.sp, color = GfColors.Navy) }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("About supervision") }, onClick = { menu = false; dialog = "about" })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Privacy notice for children") }, onClick = { menu = false; dialog = "privacy" })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; onSyncNow() })
                 }
             }
-            if (!ok) {
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("Fix it now", onClick = onFixPermissions)
+        }
+
+        // The setup checklist is not shown once everything is on. It only comes back if something gets switched off.
+        if (missing.isNotEmpty()) {
+            GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Filled.Warning, Tone.Warn, 52.dp)
+                    Spacer(Modifier.size(14.dp))
+                    Column {
+                        Text("Needs attention", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
+                        Text("Parental controls cannot work until this is switched on: " + missing.joinToString { it.title }, style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton("Switch on", onClick = onFixPermissions)
             }
         }
+
+        Text("Supervision", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
         GfCard {
-            Text("Last report to your parent: $lastText", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(4.dp))
-            Text("This app reports about every 15 minutes while the phone is on.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
-            Spacer(Modifier.height(10.dp))
-            SecondaryButton("Report now", onClick = onSyncNow)
-        }
-        GfCard {
-            Text("What your parent can see", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(10.dp))
-            InfoRow(Icons.Filled.Home, "App time", "How long each app was used today.")
+            InfoRow(Icons.Filled.Phone, "Signed-in devices", "1 supervised")
             Spacer(Modifier.height(12.dp))
-            InfoRow(Icons.Filled.Settings, "Switch status", "Whether this app's switches are on or off.")
+            InfoRow(Icons.Filled.Info, "Location sharing", "Off. Not switched on yet.")
+        }
+
+        Text("Screen time today", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
+        GfCard {
+            val usedMin = (v?.usedSeconds ?: 0) / 60
+            Text(if (v == null) "…" else "${usedMin}m used", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
+            val lim = v?.dailyLimitMin
+            if (lim != null) {
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (usedMin.toFloat() / lim.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                    color = GfColors.Primary, trackColor = GfColors.SoftBlue,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("of ${durText(lim)}", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("Last report to your parent: $lastText", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+        }
+
+        Text("Screen time controls", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
+        GfCard {
+            InfoRow(Icons.Filled.Settings, "Daily limit", v?.dailyLimitMin?.let { durText(it) } ?: "Off")
+            Spacer(Modifier.height(12.dp))
+            InfoRow(Icons.Filled.Home, "Downtime", v?.downtime ?: "Off")
+            Spacer(Modifier.height(12.dp))
+            InfoRow(Icons.Filled.Face, "School time", v?.school ?: "Off")
+            Spacer(Modifier.height(12.dp))
+            InfoRow(Icons.Filled.Lock, "Blocked apps", if (v == null) "…" else "${v.blockedApps} of ${v.totalApps} apps")
+            if (v?.locked == true) {
+                Spacer(Modifier.height(12.dp))
+                InfoRow(Icons.Filled.Warning, "Phone locked by your parent", "Your parent can unlock it in the Guardian Flow Parents app.", Tone.Warn)
+            }
+        }
+        Text(
+            "These are the rules your parent set. This phone does not obey them yet. That comes in the next version.",
+            style = MaterialTheme.typography.bodySmall, color = GfColors.Muted,
+        )
+
+        GfCard {
+            InfoRow(Icons.Filled.CheckCircle, "What your parent can see", "How long each app is used, the battery, and whether this app is switched on.", Tone.Good)
             Spacer(Modifier.height(12.dp))
             InfoRow(Icons.Filled.Lock, "Not shared", "This app does not ask to read your messages, photos or passwords.")
         }
-        GfCard {
-            Text("Time-up screens (preview)", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
-            Spacer(Modifier.height(4.dp))
-            Text("This is how a time-up screen will look. Screen-time limits are not switched on yet, so nothing gets locked.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Time up", "Bed", "Break").forEachIndexed { i, t ->
-                    Box(Modifier.weight(1f)) { SecondaryButton(t, onClick = { onPreview(i) }) }
-                }
-            }
-        }
-        SecondaryButton("Check my switches again", onClick = onFixPermissions)
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (dialog == "about") {
+        AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("About supervision") },
+            text = { Text("Your parent set up Guardian Flow to help you balance screen time. They can see how long apps are used and set rules like a daily limit. This app stays on this phone. To change or end supervision, talk to your parent.") },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } },
+        )
+    }
+    if (dialog == "privacy") {
+        AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("Privacy notice for children") },
+            text = { Text("Your parent can see: how long each app is used, this phone's battery, and whether this app is switched on. Nobody can see your messages, photos, passwords or what you type. This app does not ask for them. If this ever changes, this screen will tell you first.") },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } },
+        )
     }
 }
 

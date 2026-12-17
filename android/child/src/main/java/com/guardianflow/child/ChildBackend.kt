@@ -39,7 +39,7 @@ data class Linked(val deviceId: String, val childId: String, val familyId: Strin
 
 enum class PendingState { Missing, Waiting, Approved, Active }
 
-class ChildRepo(private val client: SupabaseClient, private val prefs: SharedPreferences) {
+class ChildRepo(internal val client: SupabaseClient, private val prefs: SharedPreferences) {
 
     val isConfigured: Boolean get() = client.isConfigured
 
