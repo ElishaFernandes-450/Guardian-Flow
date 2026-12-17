@@ -79,11 +79,11 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
-private enum class Tab { ScreenTime, Controls, Settings }
+internal enum class Tab { ScreenTime, Controls, Settings }
 
 private val AvatarColors = listOf(Color(0xFF1764E8), Color(0xFF0FB5C8), Color(0xFF7A5AF8), Color(0xFFE5484D), Color(0xFFF5A524))
-private val NavBg = Color(0xFFE6ECF8)
-private val NavPill = Color(0xFFC9DBFF)
+private val NavBg = Color(0xFFF3F7FF)
+private val NavPill = Color(0xFFBBD3FF)
 
 private fun <T> ApiResult<T>.orNull(): T? = when (this) { is ApiResult.Ok -> value; is ApiResult.Err -> null }
 
@@ -115,11 +115,11 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 @Composable
 internal fun HomeScreen(
-    data: AppData, repo: ParentRepo, serverHost: String,
+    data: AppData, repo: ParentRepo, serverHost: String, tabIndex: Int, onTabIndex: (Int) -> Unit,
     onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit, onApprove: (DeviceRow, String) -> Unit,
     onOpen: (String) -> Unit, onSignedOut: () -> Unit,
 ) {
-    var tab by remember { mutableStateOf(Tab.ScreenTime) }
+    val tab = Tab.values()[tabIndex.coerceIn(0, Tab.values().size - 1)]
     var selected by remember { mutableIntStateOf(0) }
     var showNotices by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -137,18 +137,18 @@ internal fun HomeScreen(
 
     val recent = data.notices.count { it.createdAt != null && Duration.between(it.createdAt, Instant.now()).toHours() < 24 }
 
-    Column(Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(kids, idx, recent, onPick = { selected = it }, onAdd = onAddChild, onBell = { showNotices = true })
         Box(Modifier.weight(1f)) {
             when (tab) {
                 Tab.ScreenTime ->
                     if (child == null) EmptyHome(data.loaded, data.error, onAddChild)
                     else ScreenTimeTab(child, data, repo, onAddPhone, onApprove)
-                Tab.Controls -> ControlsTab(child, data, onAddChild, onAddPhone, onOpen)
-                Tab.Settings -> SettingsTab(data, serverHost, onRefresh = { scope.launch { if (!data.refresh(repo)) onSignedOut() } }, onSignedOut = onSignedOut)
+                Tab.Controls -> ControlsTab(child, data, repo, onAddChild, onAddPhone, onOpen) { selected = 0 }
+                Tab.Settings -> SettingsTab(data, repo, serverHost, onRefresh = { scope.launch { if (!data.refresh(repo)) onSignedOut() } }, onSignedOut = onSignedOut)
             }
         }
-        BottomNav(tab) { tab = it }
+        BottomNav(tab) { onTabIndex(it.ordinal) }
     }
 
     if (showNotices) {
@@ -285,22 +285,22 @@ private fun ScreenTimeTab(child: ChildRow, data: AppData, repo: ParentRepo, onAd
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        GfCard {
+        com.guardianflow.core.ui.GfGradientCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (apps == null) "…" else if (total == 0) "No data yet" else minutesText(total),
-                        fontSize = if (total == 0) 24.sp else 34.sp, fontWeight = FontWeight.Bold, color = GfColors.Navy,
+                        fontSize = if (total == 0) 24.sp else 34.sp, fontWeight = FontWeight.Bold, color = Color.White,
                     )
                     Text(
                         if (total == 0) "The phone sends usage about every 15 minutes." else "Time spent today",
-                        style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted,
+                        style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f),
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (apps ?: emptyList()).take(3).forEachIndexed { i, a ->
                         Column(
-                            Modifier.width(44.dp).height(if (i == 1) 100.dp else 84.dp).clip(RoundedCornerShape(24.dp)).background(GfColors.SoftBlue),
+                            Modifier.width(44.dp).height(if (i == 1) 100.dp else 84.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.22f)),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                         ) { Avatar(a.name, AvatarColors[(i + 2) % AvatarColors.size], 32.dp) }
                     }
@@ -453,7 +453,14 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick:
 // ───────────── controls tab ─────────────
 
 @Composable
-private fun ControlsTab(child: ChildRow?, data: AppData, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit, onOpen: (String) -> Unit) {
+private fun ControlsTab(
+    child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
+    onOpen: (String) -> Unit, onChildDeleted: () -> Unit,
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -473,21 +480,49 @@ private fun ControlsTab(child: ChildRow?, data: AppData, onAddChild: () -> Unit,
             }
         }
         GfCard { SettingRow(Icons.Filled.Add, "Add a child", "Create another profile") { onAddChild() } }
+        if (child != null) {
+            com.guardianflow.core.ui.DangerButton(if (deleting) "Deleting…" else "Delete ${child.name}", enabled = !deleting, onClick = { confirmDelete = true })
+            val de = deleteError
+            if (de != null) Text(de, color = GfColors.Bad, style = MaterialTheme.typography.bodyMedium)
+        }
         GfCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Info, null, tint = GfColors.Primary)
                 Spacer(Modifier.width(12.dp))
-                Text("More controls (app limits, schedules, websites) will be added step by step.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+                Text("Coming next: Bonus time, Lock, app limits, schedules and location. They are not switched on yet.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
             }
         }
+    }
+    if (confirmDelete && child != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${child.name}?") },
+            text = { Text("This removes ${child.name}, any linked phone and the saved screen-time records. It cannot be undone. It works even if no phone is linked.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false; deleting = true; deleteError = null
+                    scope.launch {
+                        val r = repo.deleteChild(child.id)
+                        if (r is ApiResult.Err) deleteError = r.message else { data.refresh(repo); onChildDeleted() }
+                        deleting = false
+                    }
+                }) { Text("Delete", color = GfColors.Bad) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 }
 
 // ───────────── settings tab ─────────────
 
 @Composable
-private fun SettingsTab(data: AppData, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit) {
+private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
+    var deleteAccount by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var delError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val me = data.me
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
@@ -500,10 +535,38 @@ private fun SettingsTab(data: AppData, serverHost: String, onRefresh: () -> Unit
         }
         GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.3.0 · server $serverHost") {} }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.4.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
         GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
         SecondaryButton("Sign out", onClick = { confirm = true })
+        com.guardianflow.core.ui.DangerButton("Delete my account", onClick = { typed = ""; delError = null; deleteAccount = true })
+        Spacer(Modifier.height(8.dp))
+    }
+    if (deleteAccount) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) deleteAccount = false },
+            title = { Text("Delete your account?") },
+            text = {
+                Column {
+                    Text("This permanently deletes your account, your family, your children and their records. It cannot be undone. Type your email to confirm.")
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = typed, onValueChange = { typed = it.take(120) }, singleLine = true, label = { Text("Your email") })
+                    val e = delError
+                    if (e != null) { Spacer(Modifier.height(8.dp)); Text(e, color = GfColors.Bad, style = MaterialTheme.typography.bodyMedium) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && typed.trim().isNotEmpty(), onClick = {
+                    busy = true; delError = null
+                    scope.launch {
+                        val r = repo.deleteAccount(typed)
+                        busy = false
+                        if (r is ApiResult.Err) delError = r.message else { deleteAccount = false; onSignedOut() }
+                    }
+                }) { Text(if (busy) "Deleting…" else "Delete forever", color = GfColors.Bad) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { deleteAccount = false }) { Text("Cancel") } },
+        )
     }
     if (confirm) {
         AlertDialog(
@@ -541,7 +604,7 @@ internal fun DetailScreen(child: ChildRow, data: AppData, repo: ParentRepo, onBa
     }
     val devices = data.devices.filter { it.childId == child.id }
     Column(
-        Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BackRow(onBack)

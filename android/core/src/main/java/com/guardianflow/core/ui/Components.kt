@@ -1,6 +1,7 @@
 package com.guardianflow.core.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,13 +45,16 @@ import androidx.compose.foundation.Image
 import com.guardianflow.core.R
 import com.guardianflow.core.theme.GfColors
 
-/** Whole-screen background with the soft light-blue wash. */
+/** The colourful backdrop used behind every screen: sky blue at the top fading to pale blue. */
+val GfBackground: Brush = Brush.verticalGradient(listOf(GfColors.BgTop, GfColors.Bg, GfColors.BgBottom))
+
+/** Whole-screen background with the soft blue wash. */
 @Composable
 fun GfScreen(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFFEAF5FF), GfColors.Bg, GfColors.Bg)))
+            .background(GfBackground)
     ) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding(), content = content)
     }
@@ -96,15 +100,17 @@ fun GfCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().animateContentSize(),
         shape = RoundedCornerShape(28.dp),
         color = tint,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.dp,
+        shadowElevation = 4.dp,
     ) {
         Column(modifier = Modifier.padding(18.dp), content = content)
     }
 }
+
+val GfGradient: Brush = Brush.horizontalGradient(listOf(GfColors.Primary, GfColors.Teal))
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -113,25 +119,75 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         enabled = enabled,
         modifier = modifier.fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(18.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = GfColors.Primary,
+            containerColor = Color.Transparent,
             contentColor = Color.White,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = GfColors.Muted,
+        ),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(if (enabled) GfGradient else Brush.horizontalGradient(listOf(Color(0xFFD5DCEB), Color(0xFFD5DCEB)))),
+            contentAlignment = Alignment.Center,
+        ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    }
+}
+
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth().height(54.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = GfColors.SoftBlue,
+            contentColor = GfColors.Primary,
             disabledContainerColor = GfColors.Border,
             disabledContentColor = GfColors.Muted,
         ),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
+/** A red-toned button for things that cannot be undone. */
 @Composable
-fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    OutlinedButton(
+fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.fillMaxWidth().height(54.dp),
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.5.dp, GfColors.Primary.copy(alpha = if (enabled) 0.45f else 0.15f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = GfColors.Primary),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = GfColors.BadSoft,
+            contentColor = GfColors.Bad,
+            disabledContainerColor = GfColors.Border,
+            disabledContentColor = GfColors.Muted,
+        ),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+}
+
+/** A card with the blue-to-aqua gradient. Put white text inside. */
+@Composable
+fun GfGradientCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Box(
+        modifier = modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(28.dp)).background(
+            Brush.linearGradient(listOf(GfColors.PrimaryDark, GfColors.Primary, GfColors.Teal))
+        ),
+    ) { Column(modifier = Modifier.padding(20.dp), content = content) }
+}
+
+/** "Exit Guardian Flow?" question shown when Back is pressed on the main screen. */
+@Composable
+fun ExitDialog(onCancel: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Exit Guardian Flow?") },
+        text = { Text("Are you sure you want to close the app?") },
+        confirmButton = { TextButton(onClick = { (ctx as? android.app.Activity)?.finish() }) { Text("Exit", color = GfColors.Bad) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
 }
 
 @Composable

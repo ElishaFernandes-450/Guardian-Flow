@@ -1,6 +1,7 @@
 package com.guardianflow.core.net
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,7 +67,13 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
         store.userId = j.optJSONObject("user")?.optString("id", "")?.ifEmpty { null }
     }
 
-    private suspend fun refresh(): Boolean {
+    private val refreshLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun refresh(): Boolean = refreshLock.withLock {
+        refreshInner()
+    }
+
+    private suspend fun refreshInner(): Boolean {
         val rt = store.refreshToken ?: return false
         val r = raw("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", rt).toString(), useSession = false)
         if (r is Raw.Http && r.status in 200..299) {
@@ -95,6 +102,10 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
     /** Changes rows that match [filter] (for example "id=eq.123"). The database's rules decide if it is allowed. */
     suspend fun update(table: String, filter: String, body: JSONObject): ApiResult<Unit> =
         authed("PATCH", "/rest/v1/$table?$filter", body.toString(), prefer = "return=minimal") { Unit }
+
+    /** Removes rows that match [filter]. The database's rules decide if it is allowed. */
+    suspend fun delete(table: String, filter: String): ApiResult<Unit> =
+        authed("DELETE", "/rest/v1/$table?$filter", null, prefer = "return=minimal") { Unit }
 
     private suspend fun <T> authed(
         method: String, path: String, body: String?, prefer: String? = null, parse: (String) -> T,

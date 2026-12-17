@@ -111,17 +111,31 @@ fun ChildApp(
     var preview by rememberSaveable { mutableStateOf(-1) }
     var notice by rememberSaveable { mutableStateOf(prefs.getString("notice", null)) }
 
-    if (prefs.getBoolean("linked", false)) PermissionWatcher.schedule(context)
+    var askExit by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = true) {
+        when {
+            preview >= 0 -> preview = -1
+            stage == Stage.Permissions && prefs.getBoolean("linked", false) -> stage = Stage.Home
+            else -> askExit = true
+        }
+    }
+    if (askExit) com.guardianflow.core.ui.ExitDialog(onCancel = { askExit = false })
+
+    // Keep the 15-minute background check alive once the phone is linked (done once, not on every redraw).
+    LaunchedEffect(stage) {
+        if (prefs.getBoolean("linked", false)) PermissionWatcher.schedule(context)
+    }
 
     // Sign-out/unlink can happen in the background; notice it when the app comes back.
-    LaunchedEffect(resumeTick) {
+    // Also report straight away once the phone has just been linked.
+    LaunchedEffect(resumeTick, stage) {
         if (stage == Stage.Home) {
             val o = Sync.run(context)
             if (o == SyncOutcome.Unlinked) { notice = prefs.getString("notice", null); stage = Stage.Join }
         }
     }
 
-    Box(Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground).statusBarsPadding()) {
         when (stage) {
             Stage.Welcome -> WelcomeScreen(onDone = {
                 prefs.edit().putBoolean("welcomed", true).apply()

@@ -103,7 +103,7 @@ internal fun AddPhoneScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         BackRow(onBack)
@@ -202,7 +202,7 @@ internal fun ApproveScreen(repo: ParentRepo, device: DeviceRow, childName: Strin
     val scope = rememberCoroutineScope()
 
     Column(
-        Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         BackRow(onDone)

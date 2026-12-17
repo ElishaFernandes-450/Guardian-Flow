@@ -99,6 +99,18 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     var screen by remember { mutableStateOf<Screen>(Screen.Boot) }
     val data = remember { AppData() }
     val scope = rememberCoroutineScope()
+    var homeTab by remember { mutableIntStateOf(0) }
+    var askExit by remember { mutableStateOf(false) }
+
+    // Back button: go to the screen before; on the main screen ask before closing the app.
+    androidx.activity.compose.BackHandler(enabled = true) {
+        when (screen) {
+            is Screen.AddPhone, is Screen.Approve, is Screen.Detail -> { scope.launch { data.refresh(repo) }; screen = Screen.Home }
+            Screen.Home -> if (homeTab != 0) homeTab = 0 else askExit = true
+            else -> askExit = true
+        }
+    }
+    if (askExit) com.guardianflow.core.ui.ExitDialog(onCancel = { askExit = false })
 
     suspend fun route() {
         screen = when {
@@ -119,7 +131,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     }
     LaunchedEffect(Unit) { route() }
 
-    Column(Modifier.fillMaxSize().background(GfColors.Bg)) {
+    Column(Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground)) {
         Box(Modifier.weight(1f)) {
             when (val s = screen) {
                 Screen.Boot -> BootScreen(onRetry = { scope.launch { route() } })
@@ -129,11 +141,12 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                 Screen.FamilySetup -> FamilySetupScreen(repo, onDone = { scope.launch { route() } })
                 Screen.Home -> HomeScreen(
                     data = data, repo = repo, serverHost = serverHost,
+                    tabIndex = homeTab, onTabIndex = { homeTab = it },
                     onAddChild = { screen = Screen.AddPhone(null) },
                     onAddPhone = { screen = Screen.AddPhone(it) },
                     onApprove = { d, n -> screen = Screen.Approve(d, n) },
                     onOpen = { screen = Screen.Detail(it) },
-                    onSignedOut = { repo.client.signOutLocal(); data.me = null; data.loaded = false; screen = Screen.Auth },
+                    onSignedOut = { repo.client.signOutLocal(); data.me = null; data.loaded = false; homeTab = 0; screen = Screen.Auth },
                 )
                 is Screen.AddPhone -> AddPhoneScreen(
                     data = data, repo = repo, existing = s.child,
@@ -288,7 +301,7 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
                                 SignUpOutcome.SignedIn -> onSignedIn()
                                 SignUpOutcome.NeedsEmailConfirmation -> {
                                     good = true; creating = false
-                                    message = "Almost done. We sent a message to ${email.trim()}. Open it, tap the link to confirm, then sign in here."
+                                    message = "Almost done. If ${email.trim()} is a new email, we sent a message there. Open it, tap the link to confirm, then sign in here. The page that opens may look empty. That is normal. If you already have an account with this email, no message is sent. Just sign in."
                                 }
                             }
                             is ApiResult.Err -> { good = false; message = r.message }

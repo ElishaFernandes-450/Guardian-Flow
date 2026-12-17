@@ -52,7 +52,10 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun devices(): ApiResult<List<DeviceRow>> =
         client.select("devices", "select=id,child_id,name,status,last_seen_at,approved_at,pending_expires_at,battery_level,permissions&status=neq.revoked&order=created_at.asc").map { a ->
-            a.objects().map { o ->
+            val now = Instant.now()
+            a.objects().filterNot { o ->
+                o.optString("status", "") == "pending" && o.instant("pending_expires_at")?.isBefore(now) == true
+            }.map { o ->
                 val perms = o.optJSONObject("permissions")
                 val ok = if (perms == null || perms.length() == 0) null else perms.keys().asSequence().all { perms.optBoolean(it, false) }
                 DeviceRow(
@@ -68,6 +71,14 @@ class ParentRepo(val client: SupabaseClient) {
             val o = a.getJSONObject(0)
             ChildRow(o.getString("id"), o.getString("name"), null)
         }
+
+    /** Removes the child, their linked phones and their saved screen-time records. Only a family admin may do this. */
+    suspend fun deleteChild(childId: String): ApiResult<Unit> =
+        client.delete("children", "id=eq.$childId")
+
+    /** Permanently deletes the signed-in account. The database needs the account's own email typed to confirm. */
+    suspend fun deleteAccount(confirmEmail: String): ApiResult<Unit> =
+        client.rpc("delete_my_account", JSONObject().put("p_confirm_email", confirmEmail.trim())).map { Unit }
 
     suspend fun createCode(childId: String): ApiResult<NewCode> =
         client.rpc("create_pairing_code", JSONObject().put("p_child_id", childId)).map { v ->

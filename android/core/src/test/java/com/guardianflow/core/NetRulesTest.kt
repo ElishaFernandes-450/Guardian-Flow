@@ -36,6 +36,13 @@ class NetRulesTest {
         assertTrue(ErrorText.friendly("zzz", "weird", 418).startsWith("Something went wrong"))
     }
 
+    @Test fun limitAndAccountMessages() {
+        assertTrue(ErrorText.friendly("P0001", "child_limit_reached", 400).contains("child limit"))
+        assertTrue(ErrorText.friendly("P0001", "device_limit_reached", 400).contains("phone limit"))
+        assertTrue(ErrorText.friendly("P0001", "confirmation_mismatch", 400).contains("does not match"))
+        assertTrue(ErrorText.friendly("P0001", "transfer_admin_first", 400).contains("another parent"))
+    }
+
     @Test fun friendlyMessagesNeverLeakRawServerText() {
         val m = ErrorText.friendly("zzz", "SELECT secret FROM users", 400)
         assertFalse(m.contains("SELECT"))
