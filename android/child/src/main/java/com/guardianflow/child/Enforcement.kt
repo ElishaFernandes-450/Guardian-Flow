@@ -99,36 +99,50 @@ object PolicyStore {
     }
 }
 
-/** How long each app was on screen today, worked out from Android's app-switch events. Needs "Usage access". */
-object UsageToday {
+/**
+ * How long each app was on screen today, worked out from Android's app-switch events. Needs "Usage access".
+ * It only reads the new events each time, so it stays light on the battery.
+ */
+class UsageTracker(private val ctx: Context) {
     class Result(val perApp: Map<String, Int>, val total: Int, val foreground: String?)
 
+    private val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    private var day: java.time.LocalDate? = null
+    private var lastEnd = 0L
+    private val per = HashMap<String, Long>()
+    private val resumed = HashMap<String, Long>()
+    private var fg: String? = null
+
     @Suppress("DEPRECATION")
-    fun compute(ctx: Context, zone: ZoneId, ignore: Set<String>): Result {
-        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    fun update(zone: ZoneId, ignore: Set<String>): Result {
         val now = System.currentTimeMillis()
-        val start = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val events = usm.queryEvents(start, now) ?: return Result(emptyMap(), 0, null)
-        val per = HashMap<String, Long>()
-        val resumed = HashMap<String, Long>()
-        var fg: String? = null
-        val e = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(e)
-            val pkg = e.packageName ?: continue
-            when (e.eventType) {
-                UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg }
-                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
-                    val s = resumed.remove(pkg)
-                    if (s != null) per[pkg] = (per[pkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
-                    if (fg == pkg) fg = null
+        val today = java.time.LocalDate.now(zone)
+        if (day != today) {
+            day = today; per.clear(); resumed.clear(); fg = null
+            lastEnd = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        val events = usm.queryEvents(lastEnd, now)
+        if (events != null) {
+            val e = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e)
+                val pkg = e.packageName ?: continue
+                when (e.eventType) {
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg }
+                    UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                        val s = resumed.remove(pkg)
+                        if (s != null) per[pkg] = (per[pkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
+                        if (fg == pkg) fg = null
+                    }
                 }
             }
+            lastEnd = now
         }
         val awake = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-        if (awake) resumed.forEach { (pkg, s) -> per[pkg] = (per[pkg] ?: 0L) + (now - s).coerceAtLeast(0L) } else fg = null
-        val sec = per.filterKeys { it !in ignore }.mapValues { (it.value / 1000L).toInt() }
-        return Result(sec, sec.values.sum(), fg)
+        val total = HashMap<String, Long>(per)
+        if (awake) resumed.forEach { (pkg, s) -> total[pkg] = (total[pkg] ?: 0L) + (now - s).coerceAtLeast(0L) }
+        val sec = total.filterKeys { it !in ignore }.mapValues { (it.value / 1000L).toInt() }
+        return Result(sec, sec.values.sum(), if (awake) fg else null)
     }
 }
 
@@ -202,6 +216,7 @@ class EnforcementService : Service() {
     private var overlay: LockOverlay? = null
     @Volatile private var policy: Policy? = null
     @Volatile private var fetching = false
+    private var tracker: UsageTracker? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -211,7 +226,7 @@ class EnforcementService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
+        try { goForeground() } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
         if (job?.isActive != true) job = scope.launch { loop() }
         return START_STICKY
     }
@@ -240,6 +255,12 @@ class EnforcementService : Service() {
     private fun alwaysAllowed(): Set<String> {
         val s = HashSet<String>()
         s.add(packageName); s.add("com.android.systemui"); s.add("android"); s.add("com.android.emergency")
+        // Phone and in-call screens from common makers, so a call can never be covered.
+        s.addAll(listOf("com.android.phone", "com.android.server.telecom", "com.android.incallui", "com.google.android.dialer", "com.android.dialer",
+            "com.samsung.android.incallui", "com.samsung.android.dialer", "com.samsung.android.app.telephonyui", "com.miui.securitycenter.emergency"))
+        try {
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), PackageManager.MATCH_ALL).forEach { s.add(it.activityInfo.packageName) }
+        } catch (e: Exception) {}
         s.addAll(launcherPackages())
         try { (getSystemService(Context.TELECOM_SERVICE) as TelecomManager).defaultDialerPackage?.let { s.add(it) } } catch (e: Exception) {}
         return s
@@ -252,6 +273,7 @@ class EnforcementService : Service() {
     private suspend fun loop() {
         val prefs = ChildDeps.get(this).prefs
         policy = PolicyStore.cached(prefs)
+        val tr = UsageTracker(applicationContext).also { tracker = it }
         var lastFetch = 0L
         var lastHome = 0L
         while (scope.isActive) {
@@ -264,8 +286,13 @@ class EnforcementService : Service() {
                 }
                 val allowed = alwaysAllowed()
                 val zone = ZoneId.systemDefault()
-                val u = UsageToday.compute(this, zone, allowed)
+                val u = tr.update(zone, allowed)
                 prefs.edit().putLong("enf_tick_ms", now).apply()
+                // Never get in the way of a phone call, a ringing phone or an emergency call.
+                val audioMode = (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).mode
+                if (audioMode == android.media.AudioManager.MODE_IN_CALL || audioMode == android.media.AudioManager.MODE_RINGTONE) {
+                    overlay?.hide(); delay(2000); continue
+                }
                 val fg = u.foreground
                 val p = policy
                 if (p != null && fg != null) {
