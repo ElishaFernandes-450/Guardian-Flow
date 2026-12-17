@@ -143,7 +143,9 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
                     connectTimeout = 15000
                     readTimeout = 20000
                     setRequestProperty("apikey", cfg.anonKey)
-                    setRequestProperty("Authorization", "Bearer " + ((if (useSession) store.accessToken else null) ?: cfg.anonKey))
+                    // A new-style publishable key (sb_publishable_...) is not a login token, so it goes in "apikey" only.
+                    val bearer = (if (useSession) store.accessToken else null) ?: (if (cfg.anonKey.startsWith("eyJ")) cfg.anonKey else null)
+                    if (bearer != null) setRequestProperty("Authorization", "Bearer " + bearer)
                     setRequestProperty("Accept", "application/json")
                     if (prefer != null) setRequestProperty("Prefer", prefer)
                     if (body != null) {
