@@ -174,7 +174,7 @@ private fun BootScreen(onRetry: () -> Unit) {
     var slow by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(6000); slow = true }
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        GfLogo(110.dp)
+        GfLogo(160.dp)
         Spacer(Modifier.height(24.dp))
         CircularProgressIndicator(color = GfColors.Primary)
         if (slow) {
@@ -192,7 +192,7 @@ private fun NotConnectedScreen() {
         verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(24.dp))
-        GfLogo(110.dp)
+        GfLogo(160.dp)
         ScreenTitle("Not connected yet", "This copy of the app was built without a server address, so it cannot sign anyone in.")
         GfCard {
             Row(verticalAlignment = Alignment.Top) {
@@ -228,7 +228,7 @@ private fun WelcomeScreen(onDone: () -> Unit) {
     ) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(14.dp))
-            if (page == 0) GfLogo(168.dp) else IconBadge(if (page == 1) Icons.Filled.Lock else Icons.Filled.Info, Tone.Info, 84.dp)
+            if (page == 0) GfLogo(230.dp) else IconBadge(if (page == 1) Icons.Filled.Lock else Icons.Filled.Info, Tone.Info, 84.dp)
             Spacer(Modifier.height(22.dp))
             Text(titles[page], style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
@@ -275,7 +275,7 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(8.dp))
-        GfLogo(96.dp)
+        GfLogo(150.dp)
         ScreenTitle(if (creating) "Create your account" else "Sign in", if (creating) "For the parent. Your children's phones join later." else "Welcome back.")
         GfCard {
             OutlinedTextField(

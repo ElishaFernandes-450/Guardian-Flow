@@ -25,6 +25,9 @@ class MainActivity : ComponentActivity() {
         val cfg = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
         val client = SupabaseClient(cfg, PrefsSessionStore(this, "gf_parent_session"))
         val host = cfg.baseUrl.removePrefix("https://").substringBefore("/").ifEmpty { "not set" }
-        setContent { GfTheme(badge = AppBadge("PARENT", GfColors.Primary)) { ParentApp(prefs, ParentRepo(client), host) } }
+        setContent { GfTheme(badge = AppBadge("PARENT", GfColors.Primary)) {
+            var splash by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(true) }
+            if (splash) com.guardianflow.core.ui.GfSplash { splash = false } else ParentApp(prefs, ParentRepo(client), host)
+        } }
     }
 }

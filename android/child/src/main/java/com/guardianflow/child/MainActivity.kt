@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
         val admin = ComponentName(this, GfAdminReceiver::class.java)
         setContent {
             GfTheme(badge = AppBadge("KIDS", GfColors.Teal)) {
-                ChildApp(
+                var splash by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(true) }
+                if (splash) com.guardianflow.core.ui.GfSplash { splash = false } else ChildApp(
                     deps = deps, adminReceiver = admin, resumeTick = resumeTick,
                     requestNotifications = {
                         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)

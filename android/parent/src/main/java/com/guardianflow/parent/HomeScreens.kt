@@ -175,7 +175,7 @@ internal fun HomeScreen(
 @Composable
 private fun EmptyHome(loaded: Boolean, error: String?, onAdd: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        GfLogo(96.dp)
+        GfLogo(150.dp)
         Spacer(Modifier.height(16.dp))
         if (!loaded) {
             Text("Loading…", color = GfColors.Muted)

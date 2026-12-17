@@ -117,7 +117,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(14.dp))
-            if (page == 0) GfLogo(168.dp) else IconBadge(p.icon, Tone.Info, 84.dp)
+            if (page == 0) GfLogo(230.dp) else IconBadge(p.icon, Tone.Info, 84.dp)
             Spacer(Modifier.height(22.dp))
             Text(p.title, style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))

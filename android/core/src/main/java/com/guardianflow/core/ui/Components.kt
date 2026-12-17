@@ -33,6 +33,8 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -277,3 +279,27 @@ fun InfoRow(
         }
     }
 }
+
+/** Start-up screen: the logo grows in on the colourful background, then the app opens. */
+@Composable
+fun GfSplash(onDone: () -> Unit) {
+    val scale = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0.7f) }
+    val alpha = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.coroutineScope {
+            launch { scale.animateTo(1f, androidx.compose.animation.core.tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+            launch { alpha.animateTo(1f, androidx.compose.animation.core.tween(500)) }
+        }
+        kotlinx.coroutines.delay(700)
+        onDone()
+    }
+    Box(Modifier.fillMaxSize().background(GfBackground), contentAlignment = Alignment.Center) {
+        GfLogo(
+            300.dp,
+            Modifier.androidx_graphicsLayer(scale.value, alpha.value),
+        )
+    }
+}
+
+private fun Modifier.androidx_graphicsLayer(s: Float, a: Float): Modifier =
+    this.graphicsLayer(scaleX = s, scaleY = s, alpha = a)
