@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -129,6 +129,7 @@ internal fun HomeScreen(
     var showNotices by remember { mutableStateOf(false) }
     var sub by remember { mutableStateOf<Sub?>(null) }
     var bonusSheet by remember { mutableStateOf(false) }
+    var focusPkg by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val drawerState = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -198,6 +199,14 @@ internal fun HomeScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(GfColors.SoftBlue))
                     Spacer(Modifier.height(6.dp))
                     Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.Live }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Visibility, null, tint = GfColors.Ink) }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Live screen", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.AccessCode }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -236,6 +245,7 @@ internal fun HomeScreen(
                             child, data, repo, onAddChild, onAddPhone, onOpen,
                             onAppLimits = { sub = Sub.AppLimits }, onTimeLimits = { sub = Sub.TimeLimits }, onSchedules = { sub = Sub.Schedules },
                             onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device }, onAccessCode = { sub = Sub.AccessCode },
+                            onEmergency = { sub = Sub.Emergency }, onLive = { sub = Sub.Live }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
                         ) { selected = 0 }
                         Tab.Location -> LocationTab(child, repo, data)
                     }
@@ -257,6 +267,9 @@ internal fun HomeScreen(
                 FamilyScreen(repo, me?.role, onBack = { sub = null })
             } else if (s == Sub.AccessCode && child != null) {
                 AccessCodeScreen(child, repo, onBack = { sub = null })
+            } else if (s == Sub.Live && child != null) {
+                val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
+                LiveScreen(child, me?.familyId, dev?.id, kidsAppIsOld(dev?.appVersion), repo, onBack = { sub = null })
             } else if (s != null && child != null) {
                 if (c == null) {
                     FlScreen("Loading", onBack = { sub = null }) {
@@ -264,15 +277,16 @@ internal fun HomeScreen(
                     }
                 } else when (s) {
                     Sub.TimeLimits -> TimeLimitsScreen(child, c, { p -> save(p) }, onAppLimits = { sub = Sub.AppLimits }, onBack = { sub = null })
-                    Sub.AppLimits -> AppLimitsScreen(child, me?.familyId ?: "", repo, emptyList(), onBack = { sub = null })
+                    Sub.AppLimits -> AppLimitsScreen(child, me?.familyId ?: "", repo, emptyList(), focus = focusPkg, onBack = { focusPkg = null; sub = null })
                     Sub.Schedules -> SchedulesScreen(child, c, { p -> save(p) }, onBack = { sub = null })
+                    Sub.Emergency -> EmergencyScreen(child, c, { list -> scope.launch { val r = repo.setEmergencyContacts(child.id, list); if (r is ApiResult.Err) saveError = r.message else { saveError = null; controls = repo.controls(child.id).orNull() } } }, onBack = { sub = null })
                     Sub.Web -> WebSearchScreen(child, c, { p -> save(p) }, onBack = { sub = null })
                     Sub.Device -> {
                         val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
                         if (dev == null) { LaunchedEffect(Unit) { sub = null } }
                         else DeviceSettingsScreen(child, dev, c, repo, { p -> save(p) }, onActivity = { sub = null; onOpen(child.id) }, onChanged = { refreshNow() }, onBack = { sub = null })
                     }
-                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode -> {}
+                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.Live -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -429,7 +443,7 @@ private fun ScreenTimeTab(
                     if (apps != null && total == 0) Text("The phone sends usage about every 15 minutes.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-                    (apps ?: emptyList()).take(3).forEachIndexed { i, a -> Avatar(a.name, AvatarColors[(i + 2) % AvatarColors.size], 40.dp) }
+                    (apps ?: emptyList()).take(3).forEach { a -> AppIcon(repo, data.me?.familyId, child.id, a.packageId, a.name, 40.dp) }
                 }
             }
             val lim = c?.takeIf { it.dailyEnabled }?.todayLimit()?.takeIf { it < 1440 }
@@ -555,7 +569,7 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick:
 private fun ControlsTab(
     child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
     onOpen: (String) -> Unit, onAppLimits: () -> Unit, onTimeLimits: () -> Unit, onSchedules: () -> Unit,
-    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onChildDeleted: () -> Unit,
+    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onLive: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -579,6 +593,14 @@ private fun ControlsTab(
             FlItem("Schedules", "Downtime and school time", icon = Icons.Filled.Bedtime, onClick = onSchedules)
             FlItem("Web and search", "Website filter and SafeSearch", icon = Icons.Filled.Public, onClick = onWeb)
             FlItem("Parent access code", "A one-time code that unlocks ${child.name}'s phone for a while", icon = Icons.Filled.Pin, onClick = onAccessCode)
+            FlItem("Emergency contacts", "Numbers ${child.name} sees on the lock screen", icon = Icons.Filled.Call, onClick = onEmergency)
+            FlItem("Live screen", "Ask to see ${child.name}'s screen. ${child.name} must allow it.", icon = Icons.Filled.Visibility, onClick = onLive)
+            Text("Popular apps", color = GfColors.Muted, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
+            val fam = data.me?.familyId
+            AppShortcut(repo, fam, child.id, "YouTube", "Block it or set a daily time limit", "com.google.android.youtube") { onFocusApp("com.google.android.youtube") }
+            AppShortcut(repo, fam, child.id, "Chrome", "Block it or set a daily time limit", "com.android.chrome") { onFocusApp("com.android.chrome") }
+            AppShortcut(repo, fam, child.id, "Google Play Store", "Block it or set a daily time limit", "com.android.vending") { onFocusApp("com.android.vending") }
+            Text("YouTube history, Play and Google account settings belong to Google. They can only be changed in Google's own settings, not from here.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp))
             val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
             FlItem("Signed-in devices", dev?.name ?: "No phone linked yet", icon = Icons.Filled.PhoneAndroid, onClick = { if (dev != null) onDevice() else onAddPhone(child) })
             FlItem("Apps and screen time", "This week and today's most used apps", icon = Icons.Filled.BarChart, onClick = { onOpen(child.id) })
@@ -646,7 +668,7 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
         val em = exportMsg
         if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.6.0 · server $serverHost") {} }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.7.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
         GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
         SecondaryButton("Sign out", onClick = { confirm = true })
@@ -759,7 +781,7 @@ internal fun DetailScreen(child: ChildRow, data: AppData, repo: ParentRepo, onBa
             else if (a.isEmpty()) Text("Nothing reported yet.", color = GfColors.Muted)
             else a.take(10).forEachIndexed { i, u ->
                 Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(u.name, AvatarColors[(i + 2) % AvatarColors.size], 36.dp)
+                    AppIcon(repo, data.me?.familyId, child.id, u.packageId, u.name, 36.dp)
                     Spacer(Modifier.width(12.dp))
                     Text(u.name, Modifier.weight(1f), color = GfColors.Ink)
                     Text(minutesText(u.seconds), color = GfColors.Muted)

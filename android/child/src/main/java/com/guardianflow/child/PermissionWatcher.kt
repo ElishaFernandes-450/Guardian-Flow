@@ -56,6 +56,7 @@ object Sync {
             if (up is ApiResult.Ok) prefs.edit().putLong("last_usage_ms", System.currentTimeMillis()).apply()
         }
         try { InventorySync.run(ctx) } catch (e: Exception) { /* try again next time */ }
+        try { IconSync.run(ctx) } catch (e: Exception) { /* try again next time */ }
         return SyncOutcome.Ok
     }
 

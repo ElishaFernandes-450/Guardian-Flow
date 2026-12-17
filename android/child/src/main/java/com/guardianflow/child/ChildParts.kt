@@ -173,6 +173,7 @@ internal fun PermissionsScreen(
 ) {
     val context = LocalContext.current
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    var adminHelp by rememberSaveable { mutableStateOf(false) }
     // Re-read the switches every time the app comes back to the screen.
     val state = remember(resumeTick) { Perm.values().associateWith { PermissionChecks.isGranted(context, it, adminReceiver) } }
     val requiredLeft = Perm.values().count { it.required && state[it] != true }
@@ -215,12 +216,46 @@ internal fun PermissionsScreen(
                             }
                         }
                     })
+                    if (p == Perm.DEVICE_ADMIN) TextButton(onClick = { adminHelp = true }) { Text("Show me the steps") }
                 }
             }
         }
         PrimaryButton(if (requiredLeft == 0) "All set – continue" else "Continue later", onClick = onDone)
     }
 
+    if (adminHelp) {
+        AlertDialog(
+            onDismissRequest = { adminHelp = false },
+            title = { Text("Turn on Device administrator") },
+            text = {
+                Text(
+                    "Easiest way:\n" +
+                        "1. Tap \"Turn on\" under Device administrator.\n" +
+                        "2. Tap \"Activate this device admin app\".\n\n" +
+                        "If Android sends you back without asking, do it by hand:\n" +
+                        "1. Open Settings.\n" +
+                        "2. Tap Security and privacy (or Password and security).\n" +
+                        "3. Tap More security settings (or Privacy).\n" +
+                        "4. Tap Device admin apps.\n" +
+                        "5. Tap Guardian Flow Kids, then Activate.\n\n" +
+                        "You can also search for \"device admin\" at the top of Settings.\n\n" +
+                        "Note: Android always lets someone turn this off again. If that happens, your parent is told."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    adminHelp = false
+                    val direct = android.content.Intent().setClassName("com.android.settings", "com.android.settings.DeviceAdminSettings").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { context.startActivity(direct) }
+                    catch (e: Exception) {
+                        try { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (e2: Exception) { Toast.makeText(context, "Open Settings and search for device admin.", Toast.LENGTH_LONG).show() }
+                    }
+                }) { Text("Open the settings page") }
+            },
+            dismissButton = { TextButton(onClick = { adminHelp = false }) { Text("Close") } },
+        )
+    }
     if (showHelp) {
         AlertDialog(
             onDismissRequest = { showHelp = false },

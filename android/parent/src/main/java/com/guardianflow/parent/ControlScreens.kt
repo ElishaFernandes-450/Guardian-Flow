@@ -147,7 +147,7 @@ private fun WeeklyScreen(c: Controls, save: (JSONObject) -> Unit, onBack: () -> 
 // ───────────────────────── app limits ─────────────────────────
 
 @Composable
-internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo, usage: List<UsageApp>, onBack: () -> Unit) {
+internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo, usage: List<UsageApp>, focus: String? = null, onBack: () -> Unit) {
     var apps by remember(child.id) { mutableStateOf<List<InstApp>?>(null) }
     var rules by remember(child.id) { mutableStateOf<List<AppRule>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
@@ -164,6 +164,11 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
         val u = repo.usageForDay(child.id, LocalDate.now()); if (u is ApiResult.Ok) usageL = u.value
         val a = repo.installedApps(child.id); if (a is ApiResult.Ok) apps = a.value else error = (a as? ApiResult.Err)?.message
         val r = repo.appRules(child.id); if (r is ApiResult.Ok) rules = r.value
+    }
+    var focusDone by remember(focus) { mutableStateOf(false) }
+    LaunchedEffect(apps, focus) {
+        val l = apps
+        if (focus != null && !focusDone && l != null) { focusDone = true; picked = l.firstOrNull { it.packageId == focus } }
     }
     fun secs(a: InstApp) = usageL.firstOrNull { it.name == a.name }?.seconds ?: 0
     fun ruleOf(a: InstApp) = rules.firstOrNull { it.packageId == a.packageId }
@@ -204,14 +209,14 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
         if (err != null) Text(err, color = GfColors.Bad)
         if (apps == null && err == null) Text("Loading…", color = GfColors.Muted)
         if (apps != null && list.isEmpty()) {
-            FlBlock { Text(if (apps!!.isEmpty()) "No apps yet. On the child's phone, open Guardian Flow Kids, tap the three dots (⋮) and tap Refresh. The Kids app must be version 0.6.0 or newer." else "No apps match this filter.", color = GfColors.Muted) }
+            FlBlock { Text(if (apps!!.isEmpty()) "No apps yet. On the child's phone, open Guardian Flow Kids, tap the three dots (⋮) and tap Refresh. The Kids app must be version 0.7.0 or newer." else "No apps match this filter.", color = GfColors.Muted) }
         }
         list.forEach { a ->
             val r = ruleOf(a)
             val note = when (r?.rule) { "block" -> "Blocked"; "limit" -> "Limit ${durText(r?.minutes ?: 0)}"; "allow" -> "Unlimited time"; else -> null }
             FlBlock(onClick = { picked = a }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(a.name, Color(0xFF3F425F), 44.dp)
+                    AppIcon(repo, familyId, child.id, a.packageId, a.name, 44.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(a.name, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal))
@@ -239,6 +244,11 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
                 reload += 1
             }
         }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(repo, familyId, child.id, p.packageId, p.name, 48.dp)
+                Spacer(Modifier.width(14.dp))
+                Text(p.name, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Allowed", Modifier.weight(1f), color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
                 FlSwitch(allowed) { allowed = it }
@@ -444,7 +454,7 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
                     Text("Last known place", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     if (!loaded) Text("Loading…", color = GfColors.Muted)
-                    else if (l == null) Text("No location yet. The phone sends it every few minutes once Location is on and set to \"Allow all the time\". The Kids app must be version 0.6.0 or newer.", color = GfColors.Muted)
+                    else if (l == null) Text("No location yet. The phone sends it every few minutes once Location is on and set to \"Allow all the time\". The Kids app must be version 0.7.0 or newer.", color = GfColors.Muted)
                     else {
                         Text("%.5f, %.5f".format(l.lat, l.lng), color = GfColors.Ink, style = MaterialTheme.typography.titleLarge)
                         Text(

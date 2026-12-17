@@ -26,6 +26,7 @@ data class Controls(
     val downtimeEnabled: Boolean, val downtimeStart: String, val downtimeEnd: String,
     val schoolEnabled: Boolean, val schoolStart: String, val schoolEnd: String,
     val webFilter: String, val safesearch: String,
+    val emergency: List<Pair<String, String>> = emptyList(),
 ) {
     val locked: Boolean get() = lockedAt != null
     fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
@@ -43,7 +44,7 @@ data class AccessCode(val code: String, val expires: Instant, val minutes: Int)
 data class LocPoint(val lat: Double, val lng: Double, val accuracyM: Double?, val recordedAt: Instant?)
 data class InstApp(val packageId: String, val name: String, val firstSeen: Instant?)
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
-data class UsageApp(val name: String, val seconds: Int)
+data class UsageApp(val name: String, val seconds: Int, val packageId: String? = null)
 data class DayTotal(val date: LocalDate, val seconds: Int)
 data class Notice(val title: String, val body: String, val createdAt: Instant?)
 data class NewCode(val code: String, val expiresAt: Instant)
@@ -126,8 +127,8 @@ class ParentRepo(val client: SupabaseClient) {
         client.update("children", "id=eq.$childId", JSONObject().put("daily_limit_minutes", minutes ?: JSONObject.NULL))
 
     suspend fun usageForDay(childId: String, day: LocalDate): ApiResult<List<UsageApp>> =
-        client.select("app_usage_daily", "select=app_name,seconds&child_id=eq.$childId&usage_date=eq.$day&order=seconds.desc").map { a ->
-            a.objects().map { UsageApp(it.getString("app_name"), it.getInt("seconds")) }
+        client.select("app_usage_daily", "select=app_name,seconds,package_id&child_id=eq.$childId&usage_date=eq.$day&order=seconds.desc").map { a ->
+            a.objects().map { UsageApp(it.getString("app_name"), it.getInt("seconds"), it.str("package_id")) }
         }
 
     /** Total seconds per day for the last [days] days, oldest first, with zero for days without data. */
@@ -159,6 +160,7 @@ class ParentRepo(val client: SupabaseClient) {
             schoolEnabled = o.optBoolean("school_enabled", false),
             schoolStart = (o.str("school_start") ?: "08:00").take(5), schoolEnd = (o.str("school_end") ?: "15:00").take(5),
             webFilter = o.optString("web_filter", "explicit"), safesearch = o.optString("safesearch", "filter"),
+            emergency = (o.optJSONArray("emergency_contacts") ?: JSONArray()).objects().map { it.optString("name", "") to it.optString("number", "") }.filter { it.second.isNotBlank() },
         )
     }
 
@@ -167,6 +169,29 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun updateControls(childId: String, patch: JSONObject): ApiResult<Unit> =
         client.update("child_controls", "child_id=eq.$childId", patch)
+
+    suspend fun setEmergencyContacts(childId: String, list: List<Pair<String, String>>): ApiResult<Unit> =
+        updateControls(childId, JSONObject().put("emergency_contacts", JSONArray().also { a -> list.forEach { (n, num) -> a.put(JSONObject().put("name", n).put("number", num)) } }))
+
+    // ───────── live screen ─────────
+
+    private suspend fun sendLiveCommand(familyId: String, childId: String, deviceId: String, command: String): ApiResult<String> {
+        val uid = client.userId ?: return ApiResult.Err("session_ended", "You were signed out. Please sign in again.")
+        return client.insert(
+            "device_commands",
+            JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId).put("command", command)
+                .put("status", "pending").put("created_by", uid).put("expires_at", Instant.now().plusSeconds(120).toString()),
+        ).map { it.getJSONObject(0).getString("id") }
+    }
+
+    suspend fun requestLive(familyId: String, childId: String, deviceId: String) = sendLiveCommand(familyId, childId, deviceId, "live_view")
+    suspend fun stopLive(familyId: String, childId: String, deviceId: String) = sendLiveCommand(familyId, childId, deviceId, "live_view_stop")
+
+    suspend fun commandStatus(id: String): ApiResult<String?> =
+        client.select("device_commands", "select=status&id=eq.$id").map { a -> a.optJSONObject(0)?.optString("status") }
+
+    suspend fun liveFrame(familyId: String, childId: String): ApiResult<ByteArray> =
+        client.downloadObject("live-view", "$familyId/$childId/frame.jpg", fresh = true)
 
     suspend fun lock(childId: String, on: Boolean): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("locked_at", if (on) Instant.now().toString() else JSONObject.NULL))

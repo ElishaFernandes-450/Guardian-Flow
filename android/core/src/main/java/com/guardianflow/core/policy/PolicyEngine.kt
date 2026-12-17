@@ -5,9 +5,9 @@ import java.time.ZonedDateTime
 
 /** Why an app is being stopped. The words are shown to the child, so they are plain and kind. */
 enum class Reason(val title: String, val line: String) {
-    LOCKED("Phone locked", "Your parent locked this phone."),
-    DOWNTIME("Time for bed", "Come back in the morning."),
-    SCHOOL("School time", "Apps are paused during class."),
+    LOCKED("Time for a break", "Your parent locked this device"),
+    DOWNTIME("Time for bed", "Downtime is on. Come back in the morning"),
+    SCHOOL("School time", "School mode is on"),
     DAILY_LIMIT("Time is up", "You have used all of today's screen time."),
     APP_BLOCKED("App blocked", "Your parent blocked this app."),
     APP_LIMIT("App time is up", "You have used all of today's time for this app."),
@@ -32,6 +32,8 @@ data class Policy(
     val unlimited: Set<String> = emptySet(),
     /** The parent turned location sharing on, so this phone must keep Location (GPS) on. */
     val locationSharing: Boolean = false,
+    /** Numbers the parent chose to show on the lock screen: name to number. */
+    val emergencyContacts: List<Pair<String, String>> = emptyList(),
 )
 
 /** Pure decision rules. No Android code, so they are tested on any computer. */

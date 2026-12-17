@@ -66,3 +66,38 @@ object InventorySync {
         prefs.edit().putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
     }
 }
+
+
+/** Sends a small picture of each app's icon to the family (private storage), so the parent sees real icons. Names and icons only. */
+object IconSync {
+    private fun png(ctx: Context, pkg: String): ByteArray? = try {
+        val d = ctx.packageManager.getApplicationIcon(pkg)
+        val bmp = android.graphics.Bitmap.createBitmap(72, 72, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        d.setBounds(0, 0, 72, 72); d.draw(c)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        out.toByteArray()
+    } catch (e: Exception) { null }
+
+    suspend fun run(ctx: Context) {
+        val deps = ChildDeps.get(ctx)
+        val prefs = deps.prefs
+        val fam = prefs.getString("family_id", "") ?: ""
+        val child = prefs.getString("child_id", "") ?: ""
+        if (fam.isBlank() || child.isBlank()) return
+        val pm = ctx.packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.activityInfo.packageName }.distinct()
+        val done = (prefs.getString("icons_done", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableSet()
+        var sent = 0
+        for (pkg in apps) {
+            if (pkg in done || !pkg.matches(Regex("^[A-Za-z0-9._:-]{1,200}$"))) continue
+            val bytes = png(ctx, pkg) ?: continue
+            val r = deps.client.uploadObject("app-icons", "$fam/$child/$pkg.png", bytes, "image/png")
+            if (r is ApiResult.Err) return          // try again next time
+            done.add(pkg); sent += 1
+            if (sent >= 25) break
+        }
+        if (sent > 0) prefs.edit().putString("icons_done", done.joinToString(",")).apply()
+    }
+}

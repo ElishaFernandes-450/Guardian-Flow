@@ -3,32 +3,19 @@ package com.guardianflow.child
 import android.app.admin.DeviceAdminReceiver
 import android.content.Context
 import android.content.Intent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 
 /**
- * Lets the person turn on "Device administrator" (it only asks for the screen-lock permission).
- * When it is turned off, the family is told straight away. This cannot stop someone from removing the app.
+ * Lets the person turn on "Device administrator" for this app. It asks for no policies and reads nothing.
+ * Android always lets someone turn this off in Settings, so the app tells the parent when that happens.
  */
 class GfAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =
-        "Your parent will be told if you turn this off."
+        "If you turn this off, your parent is told and Guardian Flow Kids becomes easy to remove."
 
     override fun onDisabled(context: Context, intent: Intent) {
-        val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                withTimeoutOrNull(8_000L) {
-                    val d = ChildDeps.get(context.applicationContext)
-                    if (d.prefs.getBoolean("linked", false)) {
-                        d.repo.client.rpc("report_tamper", JSONObject().put("p_kind", "admin_disabled"))
-                        Sync.run(context.applicationContext)
-                    }
-                }
-            } catch (e: Exception) { /* nothing more we can do */ } finally { pending.finish() }
-        }
+        // Tell the family right away (the report shows that Device administrator is off).
+        try { WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<PermissionWatcher>().build()) } catch (e: Exception) { /* the 15-minute check will tell them */ }
     }
 }

@@ -191,6 +191,61 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
         }
     }
 
+    // ───────── file storage (small pictures) ─────────
+
+    private class Bin(val status: Int, val bytes: ByteArray)
+
+    private suspend fun binary(method: String, path: String, body: ByteArray?, contentType: String?, headers: Map<String, String>): Bin? =
+        withContext(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(cfg.baseUrl + path).openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = 15000; readTimeout = 25000
+                    setRequestProperty("apikey", cfg.anonKey)
+                    val bearer = store.accessToken ?: (if (cfg.anonKey.startsWith("eyJ")) cfg.anonKey else null)
+                    if (bearer != null) setRequestProperty("Authorization", "Bearer " + bearer)
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                    if (body != null) {
+                        doOutput = true
+                        if (contentType != null) setRequestProperty("Content-Type", contentType)
+                        setFixedLengthStreamingMode(body.size)
+                        outputStream.use { it.write(body) }
+                    }
+                }
+                val status = conn.responseCode
+                val stream = if (status in 200..399) conn.inputStream else conn.errorStream
+                Bin(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+            } catch (e: IOException) { null } finally { conn?.disconnect() }
+        }
+
+    private suspend fun storageCall(method: String, path: String, body: ByteArray?, contentType: String?, headers: Map<String, String>): ApiResult<ByteArray> {
+        if (!cfg.isConfigured) return notConfigured()
+        if (store.accessToken == null) return ApiResult.Err("session_ended", ErrorText.friendly("session_ended", null, 401), 401)
+        var r = binary(method, path, body, contentType, headers) ?: return ApiResult.Err("network", ErrorText.friendly("network", null, 0))
+        if (r.status == 401 || (r.status == 400 && String(r.bytes).contains("JWT"))) {
+            if (!refresh()) return ApiResult.Err("session_ended", ErrorText.friendly("session_ended", null, 401), 401)
+            r = binary(method, path, body, contentType, headers) ?: return ApiResult.Err("network", ErrorText.friendly("network", null, 0))
+        }
+        return if (r.status in 200..299) ApiResult.Ok(r.bytes) else Raw.Http(r.status, String(r.bytes)).toErr()
+    }
+
+    /** Saves a small file, replacing the old one with the same name. */
+    suspend fun uploadObject(bucket: String, path: String, bytes: ByteArray, contentType: String): ApiResult<Unit> =
+        when (val r = storageCall("POST", "/storage/v1/object/$bucket/$path", bytes, contentType, mapOf("x-upsert" to "true", "cache-control" to "max-age=0"))) {
+            is ApiResult.Ok -> ApiResult.Ok(Unit)
+            is ApiResult.Err -> r
+        }
+
+    suspend fun downloadObject(bucket: String, path: String, fresh: Boolean = false): ApiResult<ByteArray> =
+        storageCall("GET", "/storage/v1/object/authenticated/$bucket/$path" + (if (fresh) "?t=" + System.currentTimeMillis() else ""), null, null, mapOf("cache-control" to "no-cache"))
+
+    suspend fun deleteObject(bucket: String, path: String): ApiResult<Unit> =
+        when (val r = storageCall("DELETE", "/storage/v1/object/$bucket/$path", null, null, emptyMap())) {
+            is ApiResult.Ok -> ApiResult.Ok(Unit)
+            is ApiResult.Err -> r
+        }
+
     // ───────── plumbing ─────────
 
     private sealed class Raw {

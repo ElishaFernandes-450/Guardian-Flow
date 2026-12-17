@@ -19,7 +19,7 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     USAGE_ACCESS("Usage access", "Lets the app count how long apps are used. It does not read what is inside them.", true),
     OVERLAY("Display over other apps", "Lets the app show a friendly 'time is up' screen on top of other apps.", true),
     BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
-    DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app and lets it lock the screen. It cannot read anything on the phone.", true),
+    DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app. It cannot read anything on the phone.", true),
     LOCATION("Location (GPS)", "Lets your parent see where this phone is. Choose \"Allow all the time\" and keep Location switched on.", true),
 }
 
@@ -40,8 +40,7 @@ object PermissionChecks {
             if (adminReceiver == null) false
             else {
                 val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-                dpm.isAdminActive(adminReceiver) &&
-                    dpm.hasGrantedPolicy(adminReceiver, android.app.admin.DeviceAdminInfo.USES_POLICY_FORCE_LOCK)
+                dpm.isAdminActive(adminReceiver)
             }
         }
     }
@@ -93,7 +92,7 @@ object PermissionChecks {
             Perm.DEVICE_ADMIN -> Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                 .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminReceiver)
                 .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Guardian Flow Kids asks for this to make the app harder to remove, and to lock the screen when your parent chooses.")
+                    "Guardian Flow Kids asks for this to make the app harder to remove.")
         }
         return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

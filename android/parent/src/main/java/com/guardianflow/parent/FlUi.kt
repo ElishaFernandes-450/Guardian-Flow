@@ -173,7 +173,7 @@ internal fun SavedOnlyNote() {
 internal fun kidsAppIsOld(v: String?): Boolean {
     if (v.isNullOrBlank()) return false
     val have = v.split(".").mapNotNull { it.toIntOrNull() }
-    val need = listOf(0, 6, 0)
+    val need = listOf(0, 7, 0)
     for (i in 0 until 3) { val h = have.getOrElse(i) { 0 }; if (h != need[i]) return h < need[i] }
     return false
 }

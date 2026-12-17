@@ -4,9 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.app.admin.DeviceAdminInfo
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
@@ -93,6 +90,9 @@ object PolicyStore {
             schoolStartMin = mins(controls.optString("school_start"), 8 * 60), schoolEndMin = mins(controls.optString("school_end"), 15 * 60),
             schoolDays = schoolDays, blocked = blocked, appLimitMinutes = limits, unlimited = unlimited,
             locationSharing = locationSharing,
+            emergencyContacts = (controls.optJSONArray("emergency_contacts") ?: JSONArray()).let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("name", "") to it.optString("number", "") }.filter { it.second.isNotBlank() }
+            },
         )
     }
 
@@ -163,56 +163,61 @@ class UsageTracker(private val ctx: Context) {
     }
 }
 
-/** The full-screen "time is up" message. Drawn on top of the app that must stop. */
+/**
+ * The full-screen message shown when the phone is locked, in bedtime, school time, or when one app must stop.
+ * Like the Family Link lock screen: a lock, a title, one line, then PARENT ACCESS and EMERGENCY.
+ */
 class LockOverlay(private val ctx: Context) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var shownFor: String? = null
 
-    fun show(reason: Reason, appName: String, onAsk: () -> Unit = {}, onCode: ((String, (String) -> Unit) -> Unit)? = null) {
+    fun show(
+        reason: Reason, appName: String, contacts: List<Pair<String, String>> = emptyList(),
+        onAsk: () -> Unit = {}, onCode: ((String, (String) -> Unit) -> Unit)? = null,
+    ) {
         main.post {
             if (!Settings.canDrawOverlays(ctx)) return@post
-            val key = reason.name + appName
+            val key = reason.name + appName + contacts.joinToString { it.second }
             if (view != null && shownFor == key) return@post
             hideNow()
+            val light = 0xFFE8EAF0.toInt(); val dim = 0xFFB4B8C5.toInt()
             val root = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                setBackgroundColor(0xFF1F2128.toInt()); setPadding(72, 72, 72, 72)
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                setBackgroundColor(0xFF1F2128.toInt()); setPadding(64, 96, 64, 64)
             }
-            fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
+            fun label(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
                 text = s; textSize = size; setTextColor(color); gravity = Gravity.CENTER
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 16, 0, 16)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 12, 0, 12)
             }
-            root.addView(text(reason.title, 32f, 0xFFFFFFFF.toInt(), true))
-            root.addView(text(reason.line, 17f, 0xFFC4C7D0.toInt()))
-            if (appName.isNotBlank()) root.addView(text(appName, 14f, 0xFF9EA3B0.toInt()))
-            if (reason == Reason.LOCATION_OFF) {
-                root.addView(Button(ctx).apply {
-                    text = "Switch location on"
-                    setOnClickListener {
-                        try { ctx.startActivity(PermissionChecks.settingsIntent(ctx, Perm.LOCATION)) } catch (e: Exception) {}
-                    }
-                })
-            } else {
-                root.addView(Button(ctx).apply {
-                    text = "Ask for more time"
-                    setOnClickListener { onAsk(); text = "Asked. Your parent can see it."; isEnabled = false }
-                })
+            fun link(s: String, onClick: () -> Unit) = TextView(ctx).apply {
+                text = s.uppercase(); textSize = 15f; setTextColor(light); gravity = Gravity.CENTER; letterSpacing = 0.08f
+                setPadding(0, 36, 0, 36); setOnClickListener { onClick() }
             }
+            val top = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+            top.addView(label("\uD83D\uDD12", 54f, light))
+            top.addView(label(reason.title, 32f, light))
+            top.addView(label(reason.line, 16f, dim))
+            if (appName.isNotBlank()) top.addView(label(appName, 13f, dim))
+            root.addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.OPAQUE,
             )
+            val bottom = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+
+            // Parent access: type the 6-digit code the parent made.
             if (reason != Reason.LOCATION_OFF && onCode != null) {
                 val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
                 val input = EditText(ctx).apply {
                     hint = "6-digit parent code"; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(InputFilter.LengthFilter(6))
-                    setTextColor(0xFFFFFFFF.toInt()); setHintTextColor(0xFF9EA3B0.toInt()); gravity = Gravity.CENTER
+                    setTextColor(light); setHintTextColor(dim); gravity = Gravity.CENTER
                 }
-                val status = text("", 14f, 0xFFC4C7D0.toInt())
+                val status = label("", 14f, dim)
                 box.addView(input)
                 box.addView(Button(ctx).apply {
                     text = "Unlock"
@@ -222,8 +227,7 @@ class LockOverlay(private val ctx: Context) {
                     }
                 })
                 box.addView(status)
-                val open = Button(ctx)
-                open.text = "Enter parent code"
+                val open = link("Parent access") {}
                 open.setOnClickListener {
                     open.visibility = View.GONE; box.visibility = View.VISIBLE
                     // The keyboard needs a window that can take typing.
@@ -232,20 +236,30 @@ class LockOverlay(private val ctx: Context) {
                     try { wm.updateViewLayout(root, lp) } catch (e: Exception) {}
                     input.requestFocus()
                 }
-                root.addView(open)
-                root.addView(box)
+                bottom.addView(open)
+                bottom.addView(box)
             }
-            root.addView(Button(ctx).apply {
-                text = "Call for help"
-                setOnClickListener {
-                    try { ctx.startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
-                }
-            })
-            root.addView(Button(ctx).apply {
-                text = "Go to the home screen"
-                setOnClickListener { goHome(ctx) }
-            })
-            root.addView(text("Your parent can change this in the Guardian Flow Parents app.", 13f, 0xFF9EA3B0.toInt()))
+            if (reason == Reason.LOCATION_OFF) {
+                bottom.addView(link("Switch location on") { try { ctx.startActivity(PermissionChecks.settingsIntent(ctx, Perm.LOCATION)) } catch (e: Exception) {} })
+            }
+            if (reason == Reason.DAILY_LIMIT || reason == Reason.APP_LIMIT) {
+                val ask = link("Ask for more time") {}
+                ask.setOnClickListener { onAsk(); ask.text = "ASKED. YOUR PARENT CAN SEE IT."; ask.isEnabled = false }
+                bottom.addView(ask)
+            }
+            // Emergency: shows the numbers the parent added, plus the emergency number.
+            val emergencyList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+            fun callRow(name: String, number: String) = link("Call $name") {
+                try { ctx.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
+            }
+            emergencyList.addView(callRow("emergency services (112)", "112"))
+            contacts.forEach { (name, number) -> emergencyList.addView(callRow(name.ifBlank { number } + " " + number, number)) }
+            if (contacts.isEmpty()) emergencyList.addView(label("Your parent has not added numbers yet.", 13f, dim))
+            val emergency = link("Emergency") {}
+            emergency.setOnClickListener { emergencyList.visibility = if (emergencyList.visibility == View.GONE) View.VISIBLE else View.GONE }
+            bottom.addView(emergency)
+            bottom.addView(emergencyList)
+            root.addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             try { wm.addView(root, lp); view = root; shownFor = key } catch (e: Exception) { view = null }
         }
     }
@@ -276,6 +290,8 @@ class EnforcementService : Service() {
     @Volatile private var policy: Policy? = null
     @Volatile private var fetching = false
     @Volatile private var forceFetch = false
+    @Volatile private var covering = false
+    private val handledCommands = HashSet<String>()
     private var tracker: UsageTracker? = null
     @Volatile private var lastLoc: Location? = null
     private var locRegistered = false
@@ -372,13 +388,51 @@ class EnforcementService : Service() {
         return s
     }
 
-    /** Really locks the screen, like pressing the power button. Needs "Device administrator" with the lock permission. */
-    private fun lockScreenNow(): Boolean {
-        return try {
-            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-            val admin = ComponentName(this, GfAdminReceiver::class.java)
-            if (dpm.isAdminActive(admin) && dpm.hasGrantedPolicy(admin, DeviceAdminInfo.USES_POLICY_FORCE_LOCK)) { dpm.lockNow(); true } else false
-        } catch (e: Exception) { false }
+    private fun hideOverlay() { covering = false; overlay?.hide() }
+
+    /** Looks for requests from the parent, such as "let me see the screen". Runs every few seconds. */
+    private suspend fun pollCommands() {
+        val d = ChildDeps.get(applicationContext)
+        val deviceId = d.prefs.getString("device_id", "") ?: ""
+        if (deviceId.isBlank()) return
+        val rows = (d.client.select("device_commands", "select=id,command&device_id=eq.$deviceId&status=eq.pending&order=created_at.asc&limit=5") as? ApiResult.Ok)?.value ?: return
+        for (i in 0 until rows.length()) {
+            val o = rows.optJSONObject(i) ?: continue
+            val id = o.optString("id", ""); val cmd = o.optString("command", "")
+            if (id.isBlank() || id in handledCommands) continue
+            when (cmd) {
+                "live_view" -> {
+                    if (ScreenShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "failed") }
+                    else if (!covering) {
+                        handledCommands.add(id)
+                        try { startActivity(Intent(this, LiveViewConsentActivity::class.java).putExtra("command_id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
+                    }
+                }
+                "live_view_stop" -> { handledCommands.add(id); ScreenShareService.requestStop(); setLiveCommand(applicationContext, id, "completed") }
+            }
+        }
+    }
+
+    private fun askMore() {
+        scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } }
+    }
+
+    private fun redeem(code: String, done: (String) -> Unit) {
+        scope.launch {
+            val msg = try {
+                when (val r = ChildDeps.get(applicationContext).repo.redeemAccessCode(code)) {
+                    is ApiResult.Ok -> {
+                        val o = r.value as? JSONObject
+                        if (o?.optBoolean("ok", false) == true) { forceFetch = true; "Unlocked for " + o.optInt("minutes") + " minutes." }
+                        else if (o?.optString("error") == "too_many_attempts") "Too many tries. Please wait 10 minutes."
+                        else "That code is not right. Check it with your parent."
+                    }
+                    is ApiResult.Err -> r.message
+                }
+            } catch (e: Exception) { "Could not check the code. Check the internet." }
+            done(msg)
+        }
     }
 
     /** Settings screens stay open so a child can switch Location back on. */
@@ -394,8 +448,8 @@ class EnforcementService : Service() {
         val tr = UsageTracker(applicationContext).also { tracker = it }
         var lastFetch = 0L
         var lastHome = 0L
-        var lastLock = 0L
         var lastSync = 0L
+        var lastCmd = 0L
         while (scope.isActive) {
             try {
                 if (!prefs.getBoolean("linked", false)) { stopSelf(); return }
@@ -409,6 +463,7 @@ class EnforcementService : Service() {
                     lastSync = now
                     scope.launch { try { Sync.run(applicationContext) } catch (e: Exception) { /* next time */ } }
                 }
+                if (now - lastCmd > 6_000L) { lastCmd = now; scope.launch { try { pollCommands() } catch (e: Exception) { /* next time */ } } }
                 val phone = phonePackages()
                 val allowed = alwaysAllowed(phone)
                 val zone = ZoneId.systemDefault()
@@ -417,7 +472,7 @@ class EnforcementService : Service() {
                 // Never get in the way of a phone call, a ringing phone or an emergency call.
                 val audioMode = (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).mode
                 if (audioMode == android.media.AudioManager.MODE_IN_CALL || audioMode == android.media.AudioManager.MODE_RINGTONE) {
-                    overlay?.hide(); delay(2000); continue
+                    hideOverlay(); delay(2000); continue
                 }
                 val fg = u.foreground
                 val p = policy
@@ -440,47 +495,34 @@ class EnforcementService : Service() {
                 }
                 // If the child switches Location (GPS) off while sharing is on, apps stop until it is switched back on.
                 if (sharing && !PermissionChecks.isGranted(applicationContext, Perm.LOCATION, null) && fg != null && fg !in allowed && fg !in settingsPackages) {
+                    covering = true
                     overlay?.show(Reason.LOCATION_OFF, "")
                     if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
                     delay(2000); continue
                 }
                 val zdt = ZonedDateTime.now(zone)
 
-                // Whole-phone rules (lock, bedtime, school, daily limit) switch the screen off, like the power button.
-                // Skipped when the parent allowed unlimited apps, so those can still be used.
-                if (p != null && awake && now - lastLock > 15_000 && (fg == null || fg !in phone)) {
+                // Whole-phone rules (lock, bedtime, school, daily limit) cover the whole screen, whichever app is open.
+                // Calls and the emergency dialer stay usable. Skipped when the parent allowed unlimited apps.
+                if (p != null && awake && (fg == null || fg !in phone)) {
                     val wide = PolicyEngine.decide(p, zdt, u.total, 0, "device.wide", false)
                     val wholePhone = wide == Reason.LOCKED || wide == Reason.DOWNTIME || wide == Reason.SCHOOL || wide == Reason.DAILY_LIMIT
                     val unlimitedAllowed = if (wide == Reason.LOCKED) p.lockAllowsUnlimitedApps else p.unlimited.isNotEmpty()
-                    if (wholePhone && !unlimitedAllowed && lockScreenNow()) { lastLock = now; overlay?.hide(); delay(2000); continue }
+                    if (wholePhone && wide != null && !unlimitedAllowed) {
+                        covering = true
+                        overlay?.show(wide, "", p.emergencyContacts, onAsk = { askMore() }, onCode = { code, done -> redeem(code, done) })
+                        delay(2000); continue
+                    }
                 }
 
                 if (p != null && fg != null) {
                     val reason = PolicyEngine.decide(p, zdt, u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
                     if (reason != null) {
-                        overlay?.show(
-                            reason, label(fg),
-                            onAsk = { scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } } },
-                            onCode = { code, done ->
-                                scope.launch {
-                                    val msg = try {
-                                        when (val r = ChildDeps.get(applicationContext).repo.redeemAccessCode(code)) {
-                                            is ApiResult.Ok -> {
-                                                val o = r.value as? JSONObject
-                                                if (o?.optBoolean("ok", false) == true) { forceFetch = true; "Unlocked for " + o.optInt("minutes") + " minutes." }
-                                                else if (o?.optString("error") == "too_many_attempts") "Too many tries. Please wait 10 minutes."
-                                                else "That code is not right. Check it with your parent."
-                                            }
-                                            is ApiResult.Err -> r.message
-                                        }
-                                    } catch (e: Exception) { "Could not check the code. Check the internet." }
-                                    done(msg)
-                                }
-                            },
-                        )
+                        covering = true
+                        overlay?.show(reason, label(fg), p.emergencyContacts, onAsk = { askMore() }, onCode = { code, done -> redeem(code, done) })
                         if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
-                    } else overlay?.hide()
-                } else overlay?.hide()
+                    } else hideOverlay()
+                } else hideOverlay()
             } catch (e: Exception) { /* keep going: one bad tick must not stop the rules */ }
             delay(2000)
         }
