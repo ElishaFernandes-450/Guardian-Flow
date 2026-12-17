@@ -151,8 +151,8 @@ internal fun FlRadioBlock(title: String, body: String?, selected: Boolean, onCli
 
 /** Wide pill button. [tone] decides the colour. */
 @Composable
-internal fun FlPill(text: String, modifier: Modifier = Modifier, filled: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
-    val bg = when { filled -> GfColors.Primary; danger -> GfColors.BadSoft; else -> GfColors.Panel }
+internal fun FlPill(text: String, modifier: Modifier = Modifier, filled: Boolean = false, danger: Boolean = false, light: Boolean = false, onClick: () -> Unit) {
+    val bg = when { filled -> GfColors.Primary; danger -> GfColors.BadSoft; light -> GfColors.SoftBlue; else -> GfColors.Panel }
     val fg = when { filled -> GfColors.OnPrimary; danger -> GfColors.Bad; else -> GfColors.Ink }
     Box(
         modifier.height(52.dp).clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 24.dp),

@@ -37,8 +37,15 @@ object InventorySync {
             val arr = JSONArray()
             apps.forEach { (pkg, name) -> arr.put(JSONObject().put("package_id", pkg).put("name", name.take(120).ifBlank { pkg }).put("category", "other").put("source", "unknown")) }
             val r = deps.client.rpc("submit_initial_inventory", JSONObject().put("p_apps", arr).put("p_hash", hash))
-            if (r is ApiResult.Ok) prefs.edit().putBoolean("inv_initial_done", true).putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
-            return
+            if (r is ApiResult.Ok) {
+                prefs.edit().putBoolean("inv_initial_done", true).putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
+                return
+            }
+            // The first-list window is only open for 10 minutes after linking. If it is closed (or the list was already sent),
+            // carry on with the normal update below. Any other error (like no internet) is tried again next time.
+            val code = (r as? ApiResult.Err)?.code ?: return
+            if (code != "42501" && code != "22023") return
+            prefs.edit().putBoolean("inv_initial_done", true).apply()
         }
         val now = Instant.now().toString()
         val rows = JSONArray()

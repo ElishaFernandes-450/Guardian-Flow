@@ -478,12 +478,12 @@ private fun ScreenTimeTab(
                 }
             }
             if (!locked) {
-                FlPill(if (bonus) "Bonus time" else "Lock", modifier = Modifier.fillMaxWidth(), filled = false, onClick = { if (bonus) onBonus() else onLock(true) })
-                if (bonus) FlPill("Lock", modifier = Modifier.fillMaxWidth(), onClick = { onLock(true) })
+                FlPill(if (bonus) "Bonus time" else "Lock", modifier = Modifier.fillMaxWidth(), light = true, onClick = { if (bonus) onBonus() else onLock(true) })
+                if (bonus) FlPill("Lock", modifier = Modifier.fillMaxWidth(), light = true, onClick = { onLock(true) })
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlPill("Bonus time", modifier = Modifier.weight(1f), filled = true, onClick = onBonus)
-                    FlPill("Unlock", onClick = { onLock(false) })
+                    FlPill("Unlock", light = true, onClick = { onLock(false) })
                 }
             }
             Text(

@@ -34,6 +34,8 @@ object Sync {
         val admin = ComponentName(ctx, GfAdminReceiver::class.java)
         val perms = JSONObject()
         Perm.values().filter { it.required }.forEach { perms.put(it.name.lowercase(), PermissionChecks.isGranted(ctx, it, admin)) }
+        EnforcementService.start(ctx)
+        perms.put("enforcement", EnforcementService.isRunning(prefs, 120_000L))
         val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
         val hb = deps.repo.heartbeat(battery, perms, BuildConfig.VERSION_NAME, Build.VERSION.RELEASE ?: "", Build.MODEL ?: "")

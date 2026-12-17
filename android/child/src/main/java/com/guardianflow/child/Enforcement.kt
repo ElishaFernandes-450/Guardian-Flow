@@ -290,7 +290,7 @@ class EnforcementService : Service() {
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, EnforcementService::class.java)) }
 
         /** True when the service has checked the rules in the last few seconds. */
-        fun isRunning(prefs: SharedPreferences): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < 15_000L
+        fun isRunning(prefs: SharedPreferences, withinMs: Long = 15_000L): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < withinMs
     }
 }
 

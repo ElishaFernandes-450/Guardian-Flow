@@ -179,7 +179,7 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
     FlScreen("App limits", onBack) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Box {
-                FlPill(when (sort) { "time" -> "Time spent"; "recent" -> "Recently installed"; else -> "Name" }, onClick = { sortMenu = true })
+                FlPill(when (sort) { "time" -> "Time spent"; "recent" -> "Recently installed"; else -> "Name" }, light = true, onClick = { sortMenu = true })
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                     listOf("time" to "Time spent", "name" to "Name", "recent" to "Recently installed").forEach { (k, t) ->
                         DropdownMenuItem(text = { Text(t) }, onClick = { sort = k; sortMenu = false })
@@ -188,7 +188,7 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
                 }
             }
             Box {
-                FlPill(when (filter) { "blocked" -> "Blocked"; "limits" -> "With limits"; "unlimited" -> "Unlimited time"; else -> "Filter" }, onClick = { filterMenu = true })
+                FlPill(when (filter) { "blocked" -> "Blocked"; "limits" -> "With limits"; "unlimited" -> "Unlimited time"; else -> "Filter" }, light = true, onClick = { filterMenu = true })
                 DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
                     listOf("none" to "No filter", "blocked" to "Blocked", "limits" to "With limits", "unlimited" to "Unlimited time").forEach { (k, t) ->
                         DropdownMenuItem(text = { Text(t) }, onClick = { filter = k; filterMenu = false })
