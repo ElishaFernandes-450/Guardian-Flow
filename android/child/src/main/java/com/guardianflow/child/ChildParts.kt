@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -160,6 +161,7 @@ private fun permIcon(p: Perm): ImageVector = when (p) {
     Perm.OVERLAY -> Icons.Filled.Phone
     Perm.BATTERY -> Icons.Filled.Build
     Perm.DEVICE_ADMIN -> Icons.Filled.Lock
+    Perm.LOCATION -> Icons.Filled.LocationOn
 }
 
 @Composable

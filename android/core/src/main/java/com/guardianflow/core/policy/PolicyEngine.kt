@@ -11,6 +11,7 @@ enum class Reason(val title: String, val line: String) {
     DAILY_LIMIT("Time is up", "You have used all of today's screen time."),
     APP_BLOCKED("App blocked", "Your parent blocked this app."),
     APP_LIMIT("App time is up", "You have used all of today's time for this app."),
+    LOCATION_OFF("Turn location on", "Your parent needs Location (GPS) switched on. Tap the button below to switch it on."),
 }
 
 /** Everything the parent chose, as the child's phone needs it. */
@@ -29,6 +30,8 @@ data class Policy(
     val blocked: Set<String> = emptySet(),
     val appLimitMinutes: Map<String, Int> = emptyMap(),
     val unlimited: Set<String> = emptySet(),
+    /** The parent turned location sharing on, so this phone must keep Location (GPS) on. */
+    val locationSharing: Boolean = false,
 )
 
 /** Pure decision rules. No Android code, so they are tested on any computer. */

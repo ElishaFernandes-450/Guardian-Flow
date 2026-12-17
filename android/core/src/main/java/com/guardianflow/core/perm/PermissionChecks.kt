@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -19,6 +20,7 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     OVERLAY("Display over other apps", "Lets the app show a friendly 'time is up' screen on top of other apps.", true),
     BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
     DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app and lets it lock the screen. It cannot read anything on the phone.", true),
+    LOCATION("Location (GPS)", "Lets your parent see where this phone is. Choose \"Allow all the time\" and keep Location switched on.", true),
 }
 
 object PermissionChecks {
@@ -33,6 +35,7 @@ object PermissionChecks {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             pm.isIgnoringBatteryOptimizations(context.packageName)
         }
+        Perm.LOCATION -> locationPermissionGranted(context) && locationServicesOn(context)
         Perm.DEVICE_ADMIN -> {
             if (adminReceiver == null) false
             else {
@@ -41,6 +44,22 @@ object PermissionChecks {
                     dpm.hasGrantedPolicy(adminReceiver, android.app.admin.DeviceAdminInfo.USES_POLICY_FORCE_LOCK)
             }
         }
+    }
+
+    /** The app may read the location all the time (not only while it is open). */
+    fun locationPermissionGranted(context: Context): Boolean {
+        val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val always = Build.VERSION.SDK_INT < 29 || context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine && always
+    }
+
+    /** The phone's own Location switch (GPS) is on. */
+    fun locationServicesOn(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return try {
+            if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
+            else lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        } catch (e: Exception) { false }
     }
 
     @Suppress("DEPRECATION")
@@ -68,6 +87,9 @@ object PermissionChecks {
                 .setData(Uri.parse("package:${context.packageName}"))
             Perm.BATTERY -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                 .setData(Uri.parse("package:${context.packageName}"))
+            Perm.LOCATION ->
+                if (!locationServicesOn(context)) Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${context.packageName}"))
             Perm.DEVICE_ADMIN -> Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                 .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminReceiver)
                 .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,

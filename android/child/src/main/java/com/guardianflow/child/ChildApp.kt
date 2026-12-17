@@ -458,7 +458,15 @@ private fun HomeScreen(
         GfCard {
             InfoRow(Icons.Filled.Phone, "Signed-in devices", "1 supervised")
             Spacer(Modifier.height(12.dp))
-            InfoRow(Icons.Filled.Info, "Location sharing", "Off. Not switched on yet.")
+            InfoRow(
+                Icons.Filled.Info, "Location sharing",
+                when {
+                    v == null -> "…"
+                    !v.locationSharing -> "Off. Your parent has not turned it on."
+                    PermissionChecks.isGranted(context, Perm.LOCATION, adminReceiver) -> "On. Your parent can see where this phone is."
+                    else -> "On, but Location is switched off on this phone. Switch it on."
+                },
+            )
         }
 
         Text("Screen time today", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
@@ -545,7 +553,7 @@ private fun HomeScreen(
         AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text("Privacy notice for children") },
-            text = { Text("Your parent can see: how long each app is used, this phone's battery, and whether this app is switched on. Nobody can see your messages, photos, passwords or what you type. This app does not ask for them. If this ever changes, this screen will tell you first.") },
+            text = { Text("Your parent can see: how long each app is used, this phone's battery, whether this app is switched on, and where this phone is when location sharing is on (this screen tells you when it is on). Nobody can see your messages, photos, passwords or what you type. This app does not ask for them. If this ever changes, this screen will tell you first.") },
             confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } },
         )
     }

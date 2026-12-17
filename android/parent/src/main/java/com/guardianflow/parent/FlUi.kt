@@ -160,15 +160,22 @@ internal fun FlPill(text: String, modifier: Modifier = Modifier, filled: Boolean
     ) { Text(text, color = fg, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
 }
 
-/** Honest banner shown on every screen whose settings are saved but not yet obeyed by the child's phone. */
+/** A quiet reminder at the bottom of the settings screens. It is not an error. */
 @Composable
 internal fun SavedOnlyNote() {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(GfColors.WarnSoft).padding(14.dp)) {
-        Text(
-            "The Kids app on the child's phone follows these settings while it is running with all its switches on. If the phone is off or the app was stopped, nothing is enforced. Your Parents app shows when that happens.",
-            color = GfColors.Warn, style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    Text(
+        "Saved. The child's phone follows this within a few seconds while the Kids app is running.",
+        color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+    )
+}
+
+/** True when the Kids app on the phone is older than the version these screens need. */
+internal fun kidsAppIsOld(v: String?): Boolean {
+    if (v.isNullOrBlank()) return false
+    val have = v.split(".").mapNotNull { it.toIntOrNull() }
+    val need = listOf(0, 6, 0)
+    for (i in 0 until 3) { val h = have.getOrElse(i) { 0 }; if (h != need[i]) return h < need[i] }
+    return false
 }
 
 /** The − 2 h 10 m + control. */

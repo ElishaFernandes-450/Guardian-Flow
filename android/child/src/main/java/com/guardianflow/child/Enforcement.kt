@@ -15,6 +15,13 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.Manifest
+import com.guardianflow.core.net.map
+import com.guardianflow.core.perm.Perm
+import com.guardianflow.core.perm.PermissionChecks
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
@@ -53,7 +60,7 @@ object PolicyStore {
     private fun mins(t: String?, fallback: Int): Int =
         try { LocalTime.parse((t ?: "").take(5)).let { it.hour * 60 + it.minute } } catch (e: Exception) { fallback }
 
-    fun parse(controls: JSONObject, rules: JSONArray): Policy {
+    fun parse(controls: JSONObject, rules: JSONArray, locationSharing: Boolean = false): Policy {
         val keys = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         val w = controls.optJSONObject("weekly_limits")
         val days = controls.optJSONArray("school_days")
@@ -82,12 +89,13 @@ object PolicyStore {
             schoolEnabled = controls.optBoolean("school_enabled", false),
             schoolStartMin = mins(controls.optString("school_start"), 8 * 60), schoolEndMin = mins(controls.optString("school_end"), 15 * 60),
             schoolDays = schoolDays, blocked = blocked, appLimitMinutes = limits, unlimited = unlimited,
+            locationSharing = locationSharing,
         )
     }
 
     fun cached(prefs: SharedPreferences): Policy? {
         val c = prefs.getString("policy_controls", null) ?: return null
-        return try { parse(JSONObject(c), JSONArray(prefs.getString("policy_rules", "[]"))) } catch (e: Exception) { null }
+        return try { parse(JSONObject(c), JSONArray(prefs.getString("policy_rules", "[]")), prefs.getBoolean("policy_loc", false)) } catch (e: Exception) { null }
     }
 
     /** Asks the server. Returns null when there is no internet; the caller then keeps the last copy. */
@@ -97,8 +105,11 @@ object PolicyStore {
         if (childId.isBlank()) return null
         val c = (deps.client.select("child_controls", "select=*&child_id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0) ?: return null
         val rules = (deps.client.select("app_rules", "select=package_id,rule,daily_limit_minutes&child_id=eq.$childId") as? ApiResult.Ok)?.value ?: JSONArray()
-        deps.prefs.edit().putString("policy_controls", c.toString()).putString("policy_rules", rules.toString()).putLong("policy_fetched_ms", System.currentTimeMillis()).apply()
-        return parse(c, rules)
+        val loc = (deps.client.select("children", "select=location_sharing_enabled&id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0)?.optBoolean("location_sharing_enabled", false)
+            ?: deps.prefs.getBoolean("policy_loc", false)
+        deps.prefs.edit().putString("policy_controls", c.toString()).putString("policy_rules", rules.toString()).putBoolean("policy_loc", loc)
+            .putLong("policy_fetched_ms", System.currentTimeMillis()).apply()
+        return parse(c, rules, loc)
     }
 }
 
@@ -173,10 +184,19 @@ class LockOverlay(private val ctx: Context) {
             root.addView(text(reason.title, 32f, 0xFFFFFFFF.toInt(), true))
             root.addView(text(reason.line, 17f, 0xFFC4C7D0.toInt()))
             if (appName.isNotBlank()) root.addView(text(appName, 14f, 0xFF9EA3B0.toInt()))
-            root.addView(Button(ctx).apply {
-                text = "Ask for more time"
-                setOnClickListener { onAsk(); text = "Asked. Your parent can see it."; isEnabled = false }
-            })
+            if (reason == Reason.LOCATION_OFF) {
+                root.addView(Button(ctx).apply {
+                    text = "Switch location on"
+                    setOnClickListener {
+                        try { ctx.startActivity(PermissionChecks.settingsIntent(ctx, Perm.LOCATION)) } catch (e: Exception) {}
+                    }
+                })
+            } else {
+                root.addView(Button(ctx).apply {
+                    text = "Ask for more time"
+                    setOnClickListener { onAsk(); text = "Asked. Your parent can see it."; isEnabled = false }
+                })
+            }
             root.addView(Button(ctx).apply {
                 text = "Call for help"
                 setOnClickListener {
@@ -224,6 +244,41 @@ class EnforcementService : Service() {
     @Volatile private var policy: Policy? = null
     @Volatile private var fetching = false
     private var tracker: UsageTracker? = null
+    @Volatile private var lastLoc: Location? = null
+    private var locRegistered = false
+    private var lastUploadMs = 0L
+    private var lastUploadedAt = 0L
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    private val locListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            val old = lastLoc
+            if (old == null || location.time >= old.time || location.accuracy < old.accuracy) lastLoc = location
+        }
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+        @Deprecated("Needed on older Android versions")
+        override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+    }
+
+    /** Starts or stops listening for the phone's position. Only runs when the parent turned location sharing on. */
+    private fun syncLocationListening(want: Boolean) {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (want && !locRegistered && PermissionChecks.locationPermissionGranted(this)) {
+            try {
+                for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                    if (lm.allProviders.contains(prov)) {
+                        lm.requestLocationUpdates(prov, 120_000L, 25f, locListener, Looper.getMainLooper())
+                        lm.getLastKnownLocation(prov)?.let { if (lastLoc == null || it.time > lastLoc!!.time) lastLoc = it }
+                    }
+                }
+                locRegistered = true
+            } catch (e: SecurityException) { locRegistered = false } catch (e: Exception) { locRegistered = false }
+        } else if (!want && locRegistered) {
+            try { lm.removeUpdates(locListener) } catch (e: Exception) {}
+            locRegistered = false
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -239,7 +294,7 @@ class EnforcementService : Service() {
     }
 
     override fun onDestroy() {
-        job?.cancel(); overlay?.hide()
+        job?.cancel(); overlay?.hide(); syncLocationListening(false)
         super.onDestroy()
     }
 
@@ -251,7 +306,12 @@ class EnforcementService : Service() {
             .setContentTitle("Guardian Flow Kids is on")
             .setContentText("Your parent's screen-time rules are active on this phone.")
             .setOngoing(true).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(NOTIF_ID, n)
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Location is only added when the permission exists, otherwise Android would refuse to start the service.
+            val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val full = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (hasLocation) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+            try { startForeground(NOTIF_ID, n, full) } catch (e: Exception) { startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+        } else startForeground(NOTIF_ID, n)
     }
 
     private fun launcherPackages(): Set<String> {
@@ -287,6 +347,9 @@ class EnforcementService : Service() {
             if (dpm.isAdminActive(admin) && dpm.hasGrantedPolicy(admin, DeviceAdminInfo.USES_POLICY_FORCE_LOCK)) { dpm.lockNow(); true } else false
         } catch (e: Exception) { false }
     }
+
+    /** Settings screens stay open so a child can switch Location back on. */
+    private val settingsPackages = setOf("com.android.settings", "com.samsung.android.app.settings", "com.google.android.permissioncontroller", "com.android.permissioncontroller")
 
     private fun label(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -326,6 +389,28 @@ class EnforcementService : Service() {
                 val fg = u.foreground
                 val p = policy
                 val awake = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+                // Location: listen and report only when the parent switched location sharing on.
+                val sharing = p?.locationSharing == true
+                syncLocationListening(sharing)
+                val ll = lastLoc
+                if (sharing && ll != null && ll.time > lastUploadedAt && now - lastUploadMs > 120_000L) {
+                    lastUploadMs = now; lastUploadedAt = ll.time
+                    scope.launch {
+                        try {
+                            val d = ChildDeps.get(applicationContext)
+                            d.repo.uploadLocation(
+                                d.prefs.getString("family_id", "") ?: "", d.prefs.getString("child_id", "") ?: "", d.prefs.getString("device_id", "") ?: "", ll,
+                            )
+                        } catch (e: Exception) { /* next time */ }
+                    }
+                }
+                // If the child switches Location (GPS) off while sharing is on, apps stop until it is switched back on.
+                if (sharing && !PermissionChecks.isGranted(applicationContext, Perm.LOCATION, null) && fg != null && fg !in allowed && fg !in settingsPackages) {
+                    overlay?.show(Reason.LOCATION_OFF, "")
+                    if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
+                    delay(2000); continue
+                }
                 val zdt = ZonedDateTime.now(zone)
 
                 // Whole-phone rules (lock, bedtime, school, daily limit) switch the screen off, like the power button.
@@ -364,6 +449,16 @@ class EnforcementService : Service() {
         fun isRunning(prefs: SharedPreferences, withinMs: Long = 15_000L): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < withinMs
     }
 }
+
+/** Sends the phone's position to the family. The server only accepts it when the parent turned location sharing on. */
+suspend fun ChildRepo.uploadLocation(familyId: String, childId: String, deviceId: String, l: Location): ApiResult<Unit> =
+    client.insert(
+        "locations",
+        JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId)
+            .put("lat", l.latitude).put("lng", l.longitude)
+            .put("accuracy_m", if (l.hasAccuracy()) l.accuracy.toDouble() else JSONObject.NULL)
+            .put("recorded_at", java.time.Instant.ofEpochMilli(l.time.coerceAtLeast(1L)).toString()),
+    ).map { Unit }
 
 /** Tells the parent the child would like more time. The server allows one request every 5 minutes. */
 suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =

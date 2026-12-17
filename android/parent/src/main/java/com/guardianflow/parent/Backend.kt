@@ -15,6 +15,7 @@ data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int
 data class DeviceRow(
     val id: String, val childId: String, val name: String, val status: String,
     val lastSeen: Instant?, val approved: Boolean, val pendingExpires: Instant?, val battery: Int?, val switchesOk: Boolean?,
+    val appVersion: String? = null,
 ) {
     val isPending: Boolean get() = status == "pending"
     val isActive: Boolean get() = status == "active"
@@ -35,6 +36,7 @@ data class Controls(
     }
 }
 data class SessionRow(val id: String, val created: Instant?, val updated: Instant?, val device: String, val ip: String?, val current: Boolean)
+data class LocPoint(val lat: Double, val lng: Double, val accuracyM: Double?, val recordedAt: Instant?)
 data class InstApp(val packageId: String, val name: String, val firstSeen: Instant?)
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
 data class UsageApp(val name: String, val seconds: Int)
@@ -69,7 +71,7 @@ class ParentRepo(val client: SupabaseClient) {
         }
 
     suspend fun devices(): ApiResult<List<DeviceRow>> =
-        client.select("devices", "select=id,child_id,name,status,last_seen_at,approved_at,pending_expires_at,battery_level,permissions&status=neq.revoked&order=created_at.asc").map { a ->
+        client.select("devices", "select=id,child_id,name,status,last_seen_at,approved_at,pending_expires_at,battery_level,permissions,app_version&status=neq.revoked&order=created_at.asc").map { a ->
             val now = Instant.now()
             a.objects().filterNot { o ->
                 o.optString("status", "") == "pending" && o.instant("pending_expires_at")?.isBefore(now) == true
@@ -79,7 +81,7 @@ class ParentRepo(val client: SupabaseClient) {
                 DeviceRow(
                     o.getString("id"), o.getString("child_id"), o.optString("name", "Phone"), o.optString("status", ""),
                     o.instant("last_seen_at"), !o.isNull("approved_at"), o.instant("pending_expires_at"),
-                    if (o.isNull("battery_level")) null else o.getInt("battery_level"), ok,
+                    if (o.isNull("battery_level")) null else o.getInt("battery_level"), ok, o.str("app_version"),
                 )
             }
         }
@@ -211,6 +213,11 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun revokeSession(id: String): ApiResult<Unit> =
         client.rpc("revoke_my_session", JSONObject().put("p_session_id", id)).map { Unit }
+
+    suspend fun latestLocation(childId: String): ApiResult<LocPoint?> =
+        client.select("latest_child_locations", "select=lat,lng,accuracy_m,recorded_at&child_id=eq.$childId").map { a ->
+            a.objects().firstOrNull()?.let { LocPoint(it.getDouble("lat"), it.getDouble("lng"), if (it.isNull("accuracy_m")) null else it.getDouble("accuracy_m"), it.instant("recorded_at")) }
+        }
 
     suspend fun notices(): ApiResult<List<Notice>> =
         client.select("notifications", "select=title,body,created_at&order=created_at.desc&limit=20").map { a ->

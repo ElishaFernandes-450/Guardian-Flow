@@ -19,6 +19,7 @@ data class SupervisedView(
     val blockedNames: List<String> = emptyList(),
     val limitedNames: List<String> = emptyList(),
     val bonusLeftMin: Int = 0,
+    val locationSharing: Boolean = false,
 )
 
 private fun nice(t: String): String =
@@ -69,5 +70,6 @@ suspend fun ChildRepo.supervisedView(childId: String, deviceId: String): Supervi
     val bonusLeft = if (c == null || c.isNull("bonus_until")) 0 else try {
         ((java.time.OffsetDateTime.parse(c.getString("bonus_until")).toInstant().epochSecond - java.time.Instant.now().epochSecond) / 60).toInt().coerceAtLeast(0)
     } catch (e: Exception) { 0 }
-    return SupervisedView(daily, used, down, school, blocked, total, locked, weekly, blockedNames, limitedNames, bonusLeft)
+    val sharing = (client.select("children", "select=location_sharing_enabled&id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0)?.optBoolean("location_sharing_enabled", false) ?: false
+    return SupervisedView(daily, used, down, school, blocked, total, locked, weekly, blockedNames, limitedNames, bonusLeft, sharing)
 }

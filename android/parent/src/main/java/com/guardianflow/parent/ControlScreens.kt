@@ -204,7 +204,7 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
         if (err != null) Text(err, color = GfColors.Bad)
         if (apps == null && err == null) Text("Loading…", color = GfColors.Muted)
         if (apps != null && list.isEmpty()) {
-            FlBlock { Text(if (apps!!.isEmpty()) "No apps reported yet. They appear after the Kids app has synced." else "No apps match this filter.", color = GfColors.Muted) }
+            FlBlock { Text(if (apps!!.isEmpty()) "No apps yet. On the child's phone, open Guardian Flow Kids, tap the three dots (⋮) and tap Refresh. The Kids app must be version 0.6.0 or newer." else "No apps match this filter.", color = GfColors.Muted) }
         }
         list.forEach { a ->
             val r = ruleOf(a)
@@ -411,7 +411,15 @@ internal fun DeviceSettingsScreen(
 @Composable
 internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
+    var loc by remember(child?.id) { mutableStateOf<LocPoint?>(null) }
+    var loaded by remember(child?.id) { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(child?.id, data.tick, reload) {
+        val id = child?.id
+        if (id != null) { loc = (repo.latestLocation(id) as? ApiResult.Ok)?.value; loaded = true }
+    }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -419,7 +427,7 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
         if (child == null) {
             FlBlock { Text("Add a child first.", color = GfColors.Muted) }
         } else {
-            FlSwitchBlock("Location sharing", "Lets ${child.name}'s phone share where it is with you.", child.locationSharing, icon = Icons.Filled.LocationOn) { on ->
+            FlSwitchBlock("Location sharing", "When on, ${child.name}'s phone must keep Location (GPS) switched on and shares where it is with you.", child.locationSharing, icon = Icons.Filled.LocationOn) { on ->
                 scope.launch {
                     val r = repo.setLocationSharing(child.id, on)
                     error = (r as? ApiResult.Err)?.message
@@ -428,12 +436,35 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
             }
             val e = error
             if (e != null) Text(e, color = GfColors.Bad)
-            FlBlock {
-                Text("Map and family places", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
+            if (!child.locationSharing) {
+                FlBlock { Text("Location sharing is off. Switch it on above. ${child.name} is told on the Kids app, and the phone must keep GPS on.", color = GfColors.Muted) }
+            } else {
+                val l = loc
+                FlBlock {
+                    Text("Last known place", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    if (!loaded) Text("Loading…", color = GfColors.Muted)
+                    else if (l == null) Text("No location yet. The phone sends it every few minutes once Location is on and set to \"Allow all the time\". The Kids app must be version 0.6.0 or newer.", color = GfColors.Muted)
+                    else {
+                        Text("%.5f, %.5f".format(l.lat, l.lng), color = GfColors.Ink, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            agoText(l.recordedAt) + (if (l.accuracyM != null) " · accurate to about ${l.accuracyM.toInt()} m" else ""),
+                            color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        FlPill("Open in Maps", modifier = Modifier.fillMaxWidth(), filled = true, onClick = {
+                            val label = android.net.Uri.encode(child.name)
+                            try {
+                                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("geo:${l.lat},${l.lng}?q=${l.lat},${l.lng}($label)")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (ex: Exception) { error = "No maps app was found on this phone." }
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    FlPill("Refresh", modifier = Modifier.fillMaxWidth(), light = true, onClick = { reload += 1 })
+                }
                 Text(
-                    "The map, ${child.name}'s live position and alerts when they arrive at or leave a place are not built yet. They come in build 3. This switch is only saved for now.",
-                    color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium,
+                    "The map opens in your own Maps app, so ${child.name}'s position is not sent to anyone else. Places with arrive and leave alerts are not built yet.",
+                    color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
                 )
             }
         }

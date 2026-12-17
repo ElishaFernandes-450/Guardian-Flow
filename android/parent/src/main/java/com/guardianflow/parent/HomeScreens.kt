@@ -487,6 +487,10 @@ private fun ScreenTimeTab(
                     Spacer(Modifier.height(8.dp))
                     Text("One or more switches are off on the phone. Ask ${child.name} to open Guardian Flow Kids.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Warn)
                 }
+                if (kidsAppIsOld(device.appVersion)) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("The Kids app on this phone is old (version ${device.appVersion}). Install the newest Kids app so apps, limits and location work.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Warn)
+                }
             }
             if (!locked) {
                 FlPill(if (bonus) "Bonus time" else "Lock", modifier = Modifier.fillMaxWidth(), light = true, onClick = { if (bonus) onBonus() else onLock(true) })
@@ -628,7 +632,7 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
         val em = exportMsg
         if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.5.0 · server $serverHost") {} }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.6.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
         GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
         SecondaryButton("Sign out", onClick = { confirm = true })
