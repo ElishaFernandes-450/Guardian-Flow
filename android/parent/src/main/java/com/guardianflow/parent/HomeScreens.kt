@@ -420,6 +420,17 @@ private fun ScreenTimeTab(
                     (apps ?: emptyList()).take(3).forEachIndexed { i, a -> Avatar(a.name, AvatarColors[(i + 2) % AvatarColors.size], 40.dp) }
                 }
             }
+            val lim = c?.takeIf { it.dailyEnabled }?.todayLimit()?.takeIf { it < 1440 }
+            if (lim != null) {
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { (total / 60f / lim).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                    color = GfColors.Primary, trackColor = GfColors.SoftBlue,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("Daily limit " + durText(lim), color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
 
         if (device == null) {

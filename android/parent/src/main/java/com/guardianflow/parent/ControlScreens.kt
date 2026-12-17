@@ -61,6 +61,9 @@ internal fun BonusSheet(current: Instant?, onCancel: () -> Unit, onDone: (Int) -
         subtitle = "Extra time starting now, for the next ${durText(mins)}.",
         onCancel = onCancel, onDone = { onDone(mins) },
     ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(15 to "15 min", 30 to "30 min", 60 to "1 hr").forEach { (m, t) -> FlPill(t, modifier = Modifier.weight(1f), light = true, onClick = { mins = m }) }
+        }
         Stepper(mins, step = 5, min = 5, max = 1440) { mins = it }
         if (current != null && current.isAfter(Instant.now())) FlPill("Remove bonus time", modifier = Modifier.fillMaxWidth(), onClick = onRemove)
     }

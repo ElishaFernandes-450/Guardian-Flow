@@ -4,6 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.admin.DeviceAdminInfo
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
@@ -153,7 +156,7 @@ class LockOverlay(private val ctx: Context) {
     private var view: View? = null
     private var shownFor: String? = null
 
-    fun show(reason: Reason, appName: String) {
+    fun show(reason: Reason, appName: String, onAsk: () -> Unit = {}) {
         main.post {
             if (!Settings.canDrawOverlays(ctx)) return@post
             val key = reason.name + appName
@@ -170,6 +173,10 @@ class LockOverlay(private val ctx: Context) {
             root.addView(text(reason.title, 32f, 0xFFFFFFFF.toInt(), true))
             root.addView(text(reason.line, 17f, 0xFFC4C7D0.toInt()))
             if (appName.isNotBlank()) root.addView(text(appName, 14f, 0xFF9EA3B0.toInt()))
+            root.addView(Button(ctx).apply {
+                text = "Ask for more time"
+                setOnClickListener { onAsk(); text = "Asked. Your parent can see it."; isEnabled = false }
+            })
             root.addView(Button(ctx).apply {
                 text = "Call for help"
                 setOnClickListener {
@@ -252,18 +259,33 @@ class EnforcementService : Service() {
         return packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toSet()
     }
 
-    private fun alwaysAllowed(): Set<String> {
+    /** Phone and emergency screens. These are never stopped and never locked over. */
+    private fun phonePackages(): Set<String> {
         val s = HashSet<String>()
-        s.add(packageName); s.add("com.android.systemui"); s.add("android"); s.add("com.android.emergency")
-        // Phone and in-call screens from common makers, so a call can never be covered.
+        s.add("com.android.emergency")
         s.addAll(listOf("com.android.phone", "com.android.server.telecom", "com.android.incallui", "com.google.android.dialer", "com.android.dialer",
             "com.samsung.android.incallui", "com.samsung.android.dialer", "com.samsung.android.app.telephonyui", "com.miui.securitycenter.emergency"))
         try {
             packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), PackageManager.MATCH_ALL).forEach { s.add(it.activityInfo.packageName) }
         } catch (e: Exception) {}
-        s.addAll(launcherPackages())
         try { (getSystemService(Context.TELECOM_SERVICE) as TelecomManager).defaultDialerPackage?.let { s.add(it) } } catch (e: Exception) {}
         return s
+    }
+
+    private fun alwaysAllowed(phone: Set<String>): Set<String> {
+        val s = HashSet<String>(phone)
+        s.add(packageName); s.add("com.android.systemui"); s.add("android")
+        s.addAll(launcherPackages())
+        return s
+    }
+
+    /** Really locks the screen, like pressing the power button. Needs "Device administrator" with the lock permission. */
+    private fun lockScreenNow(): Boolean {
+        return try {
+            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            val admin = ComponentName(this, GfAdminReceiver::class.java)
+            if (dpm.isAdminActive(admin) && dpm.hasGrantedPolicy(admin, DeviceAdminInfo.USES_POLICY_FORCE_LOCK)) { dpm.lockNow(); true } else false
+        } catch (e: Exception) { false }
     }
 
     private fun label(pkg: String): String = try {
@@ -276,6 +298,8 @@ class EnforcementService : Service() {
         val tr = UsageTracker(applicationContext).also { tracker = it }
         var lastFetch = 0L
         var lastHome = 0L
+        var lastLock = 0L
+        var lastSync = 0L
         while (scope.isActive) {
             try {
                 if (!prefs.getBoolean("linked", false)) { stopSelf(); return }
@@ -284,7 +308,13 @@ class EnforcementService : Service() {
                     lastFetch = now; fetching = true
                     scope.launch { try { PolicyStore.fetch(applicationContext)?.let { policy = it } } finally { fetching = false } }
                 }
-                val allowed = alwaysAllowed()
+                // Tell the family this phone is fine, and how much it was used, every 5 minutes while the rules run.
+                if (now - lastSync > 300_000L) {
+                    lastSync = now
+                    scope.launch { try { Sync.run(applicationContext) } catch (e: Exception) { /* next time */ } }
+                }
+                val phone = phonePackages()
+                val allowed = alwaysAllowed(phone)
                 val zone = ZoneId.systemDefault()
                 val u = tr.update(zone, allowed)
                 prefs.edit().putLong("enf_tick_ms", now).apply()
@@ -295,10 +325,24 @@ class EnforcementService : Service() {
                 }
                 val fg = u.foreground
                 val p = policy
+                val awake = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+                val zdt = ZonedDateTime.now(zone)
+
+                // Whole-phone rules (lock, bedtime, school, daily limit) switch the screen off, like the power button.
+                // Skipped when the parent allowed unlimited apps, so those can still be used.
+                if (p != null && awake && now - lastLock > 15_000 && (fg == null || fg !in phone)) {
+                    val wide = PolicyEngine.decide(p, zdt, u.total, 0, "device.wide", false)
+                    val wholePhone = wide == Reason.LOCKED || wide == Reason.DOWNTIME || wide == Reason.SCHOOL || wide == Reason.DAILY_LIMIT
+                    val unlimitedAllowed = if (wide == Reason.LOCKED) p.lockAllowsUnlimitedApps else p.unlimited.isNotEmpty()
+                    if (wholePhone && !unlimitedAllowed && lockScreenNow()) { lastLock = now; overlay?.hide(); delay(2000); continue }
+                }
+
                 if (p != null && fg != null) {
-                    val reason = PolicyEngine.decide(p, ZonedDateTime.now(zone), u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
+                    val reason = PolicyEngine.decide(p, zdt, u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
                     if (reason != null) {
-                        overlay?.show(reason, label(fg))
+                        overlay?.show(reason, label(fg)) {
+                            scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } }
+                        }
                         if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
                     } else overlay?.hide()
                 } else overlay?.hide()
@@ -320,6 +364,10 @@ class EnforcementService : Service() {
         fun isRunning(prefs: SharedPreferences, withinMs: Long = 15_000L): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < withinMs
     }
 }
+
+/** Tells the parent the child would like more time. The server allows one request every 5 minutes. */
+suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =
+    client.rpc("request_more_time", JSONObject().put("p_minutes", minutes))
 
 /** Starts the rules again after the phone restarts or this app is updated. */
 class BootReceiver : BroadcastReceiver() {
