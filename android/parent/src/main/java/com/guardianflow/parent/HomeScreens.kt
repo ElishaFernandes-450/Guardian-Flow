@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -198,6 +198,14 @@ internal fun HomeScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(GfColors.SoftBlue))
                     Spacer(Modifier.height(6.dp))
                     Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.AccessCode }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Pin, null, tint = GfColors.Ink) }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Parent access code", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.Account }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -227,7 +235,7 @@ internal fun HomeScreen(
                         Tab.Controls -> ControlsTab(
                             child, data, repo, onAddChild, onAddPhone, onOpen,
                             onAppLimits = { sub = Sub.AppLimits }, onTimeLimits = { sub = Sub.TimeLimits }, onSchedules = { sub = Sub.Schedules },
-                            onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device },
+                            onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device }, onAccessCode = { sub = Sub.AccessCode },
                         ) { selected = 0 }
                         Tab.Location -> LocationTab(child, repo, data)
                     }
@@ -241,10 +249,14 @@ internal fun HomeScreen(
             if (s == Sub.Account) {
                 Column(Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding()) {
                     Box(Modifier.padding(horizontal = 12.dp)) { BackRow(onBack = { sub = null }) }
-                    Box(Modifier.weight(1f)) { SettingsTab(data, repo, serverHost, onRefresh = { refreshNow() }, onSignedOut = onSignedOut, onSecurity = { sub = Sub.Security }) }
+                    Box(Modifier.weight(1f)) { SettingsTab(data, repo, serverHost, onRefresh = { refreshNow() }, onSignedOut = onSignedOut, onSecurity = { sub = Sub.Security }, onFamily = { sub = Sub.Family }) }
                 }
             } else if (s == Sub.Security) {
                 SecurityScreen(repo, onSignedOut = onSignedOut, onBack = { sub = null })
+            } else if (s == Sub.Family) {
+                FamilyScreen(repo, me?.role, onBack = { sub = null })
+            } else if (s == Sub.AccessCode && child != null) {
+                AccessCodeScreen(child, repo, onBack = { sub = null })
             } else if (s != null && child != null) {
                 if (c == null) {
                     FlScreen("Loading", onBack = { sub = null }) {
@@ -260,7 +272,7 @@ internal fun HomeScreen(
                         if (dev == null) { LaunchedEffect(Unit) { sub = null } }
                         else DeviceSettingsScreen(child, dev, c, repo, { p -> save(p) }, onActivity = { sub = null; onOpen(child.id) }, onChanged = { refreshNow() }, onBack = { sub = null })
                     }
-                    Sub.Account, Sub.Security -> {}
+                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -543,7 +555,7 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick:
 private fun ControlsTab(
     child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
     onOpen: (String) -> Unit, onAppLimits: () -> Unit, onTimeLimits: () -> Unit, onSchedules: () -> Unit,
-    onWeb: () -> Unit, onDevice: () -> Unit, onChildDeleted: () -> Unit,
+    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onChildDeleted: () -> Unit,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -566,6 +578,7 @@ private fun ControlsTab(
             FlItem("Time limits", "Daily limit and app limits", icon = Icons.Filled.Timer, onClick = onTimeLimits)
             FlItem("Schedules", "Downtime and school time", icon = Icons.Filled.Bedtime, onClick = onSchedules)
             FlItem("Web and search", "Website filter and SafeSearch", icon = Icons.Filled.Public, onClick = onWeb)
+            FlItem("Parent access code", "A one-time code that unlocks ${child.name}'s phone for a while", icon = Icons.Filled.Pin, onClick = onAccessCode)
             val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
             FlItem("Signed-in devices", dev?.name ?: "No phone linked yet", icon = Icons.Filled.PhoneAndroid, onClick = { if (dev != null) onDevice() else onAddPhone(child) })
             FlItem("Apps and screen time", "This week and today's most used apps", icon = Icons.Filled.BarChart, onClick = { onOpen(child.id) })
@@ -605,7 +618,7 @@ private fun ControlsTab(
 // ───────────── settings tab ─────────────
 
 @Composable
-private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit, onSecurity: () -> Unit) {
+private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit, onSecurity: () -> Unit, onFamily: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var deleteAccount by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
@@ -627,7 +640,8 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
             Text("Settings", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
         }
         GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
-        GfCard { SettingRow(Icons.Filled.Lock, "Security", "Screen lock, fingerprint, PIN and signed-in phones") { onSecurity() } }
+        GfCard { SettingRow(Icons.Filled.Lock, "Security", "Screen lock, fingerprint, PIN, two-step login and signed-in phones") { onSecurity() } }
+        GfCard { SettingRow(Icons.Filled.Person, "Parents and guardians", "Invite another parent, change roles, remove someone") { onFamily() } }
         GfCard { SettingRow(Icons.Filled.Share, "Download my family's data", "One file with your children, phones, rules and activity") { exportAsk = true } }
         val em = exportMsg
         if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)

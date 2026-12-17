@@ -35,6 +35,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.text.InputFilter
+import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -167,7 +170,7 @@ class LockOverlay(private val ctx: Context) {
     private var view: View? = null
     private var shownFor: String? = null
 
-    fun show(reason: Reason, appName: String, onAsk: () -> Unit = {}) {
+    fun show(reason: Reason, appName: String, onAsk: () -> Unit = {}, onCode: ((String, (String) -> Unit) -> Unit)? = null) {
         main.post {
             if (!Settings.canDrawOverlays(ctx)) return@post
             val key = reason.name + appName
@@ -197,6 +200,41 @@ class LockOverlay(private val ctx: Context) {
                     setOnClickListener { onAsk(); text = "Asked. Your parent can see it."; isEnabled = false }
                 })
             }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE,
+            )
+            if (reason != Reason.LOCATION_OFF && onCode != null) {
+                val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+                val input = EditText(ctx).apply {
+                    hint = "6-digit parent code"; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(InputFilter.LengthFilter(6))
+                    setTextColor(0xFFFFFFFF.toInt()); setHintTextColor(0xFF9EA3B0.toInt()); gravity = Gravity.CENTER
+                }
+                val status = text("", 14f, 0xFFC4C7D0.toInt())
+                box.addView(input)
+                box.addView(Button(ctx).apply {
+                    text = "Unlock"
+                    setOnClickListener {
+                        val c = input.text.toString()
+                        if (c.length == 6) { status.text = "Checking…"; onCode(c) { msg -> main.post { status.text = msg } } } else status.text = "Type all 6 digits."
+                    }
+                })
+                box.addView(status)
+                val open = Button(ctx)
+                open.text = "Enter parent code"
+                open.setOnClickListener {
+                    open.visibility = View.GONE; box.visibility = View.VISIBLE
+                    // The keyboard needs a window that can take typing.
+                    lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                    lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                    try { wm.updateViewLayout(root, lp) } catch (e: Exception) {}
+                    input.requestFocus()
+                }
+                root.addView(open)
+                root.addView(box)
+            }
             root.addView(Button(ctx).apply {
                 text = "Call for help"
                 setOnClickListener {
@@ -208,12 +246,6 @@ class LockOverlay(private val ctx: Context) {
                 setOnClickListener { goHome(ctx) }
             })
             root.addView(text("Your parent can change this in the Guardian Flow Parents app.", 13f, 0xFF9EA3B0.toInt()))
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.OPAQUE,
-            )
             try { wm.addView(root, lp); view = root; shownFor = key } catch (e: Exception) { view = null }
         }
     }
@@ -243,6 +275,7 @@ class EnforcementService : Service() {
     private var overlay: LockOverlay? = null
     @Volatile private var policy: Policy? = null
     @Volatile private var fetching = false
+    @Volatile private var forceFetch = false
     private var tracker: UsageTracker? = null
     @Volatile private var lastLoc: Location? = null
     private var locRegistered = false
@@ -367,8 +400,8 @@ class EnforcementService : Service() {
             try {
                 if (!prefs.getBoolean("linked", false)) { stopSelf(); return }
                 val now = System.currentTimeMillis()
-                if (now - lastFetch > 15_000 && !fetching) {
-                    lastFetch = now; fetching = true
+                if ((now - lastFetch > 15_000 || forceFetch) && !fetching) {
+                    lastFetch = now; fetching = true; forceFetch = false
                     scope.launch { try { PolicyStore.fetch(applicationContext)?.let { policy = it } } finally { fetching = false } }
                 }
                 // Tell the family this phone is fine, and how much it was used, every 5 minutes while the rules run.
@@ -425,9 +458,26 @@ class EnforcementService : Service() {
                 if (p != null && fg != null) {
                     val reason = PolicyEngine.decide(p, zdt, u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
                     if (reason != null) {
-                        overlay?.show(reason, label(fg)) {
-                            scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } }
-                        }
+                        overlay?.show(
+                            reason, label(fg),
+                            onAsk = { scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } } },
+                            onCode = { code, done ->
+                                scope.launch {
+                                    val msg = try {
+                                        when (val r = ChildDeps.get(applicationContext).repo.redeemAccessCode(code)) {
+                                            is ApiResult.Ok -> {
+                                                val o = r.value as? JSONObject
+                                                if (o?.optBoolean("ok", false) == true) { forceFetch = true; "Unlocked for " + o.optInt("minutes") + " minutes." }
+                                                else if (o?.optString("error") == "too_many_attempts") "Too many tries. Please wait 10 minutes."
+                                                else "That code is not right. Check it with your parent."
+                                            }
+                                            is ApiResult.Err -> r.message
+                                        }
+                                    } catch (e: Exception) { "Could not check the code. Check the internet." }
+                                    done(msg)
+                                }
+                            },
+                        )
                         if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
                     } else overlay?.hide()
                 } else overlay?.hide()
@@ -459,6 +509,10 @@ suspend fun ChildRepo.uploadLocation(familyId: String, childId: String, deviceId
             .put("accuracy_m", if (l.hasAccuracy()) l.accuracy.toDouble() else JSONObject.NULL)
             .put("recorded_at", java.time.Instant.ofEpochMilli(l.time.coerceAtLeast(1L)).toString()),
     ).map { Unit }
+
+/** Checks a parent access code on the server. Only 5 wrong tries are allowed every 10 minutes. */
+suspend fun ChildRepo.redeemAccessCode(code: String): ApiResult<Any?> =
+    client.rpc("redeem_access_code", JSONObject().put("p_code", code))
 
 /** Tells the parent the child would like more time. The server allows one request every 5 minutes. */
 suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =

@@ -36,6 +36,10 @@ data class Controls(
     }
 }
 data class SessionRow(val id: String, val created: Instant?, val updated: Instant?, val device: String, val ip: String?, val current: Boolean)
+data class FamilyMember(val userId: String, val email: String, val name: String?, val role: String, val isMe: Boolean)
+data class InviteRow(val id: String, val email: String, val role: String, val status: String, val expires: Instant?)
+data class NewInvite(val token: String, val expires: Instant)
+data class AccessCode(val code: String, val expires: Instant, val minutes: Int)
 data class LocPoint(val lat: Double, val lng: Double, val accuracyM: Double?, val recordedAt: Instant?)
 data class InstApp(val packageId: String, val name: String, val firstSeen: Instant?)
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
@@ -213,6 +217,35 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun revokeSession(id: String): ApiResult<Unit> =
         client.rpc("revoke_my_session", JSONObject().put("p_session_id", id)).map { Unit }
+
+    private fun firstRow(v: Any?): JSONObject? = when (v) { is JSONArray -> v.optJSONObject(0); is JSONObject -> v; else -> null }
+
+    suspend fun familyMembers(): ApiResult<List<FamilyMember>> =
+        client.rpc("list_family_members").map { v ->
+            (v as? JSONArray ?: JSONArray()).objects().map { FamilyMember(it.getString("user_id"), it.optString("email", ""), it.str("display_name"), it.optString("role", "parent"), it.optBoolean("is_me", false)) }
+        }
+
+    suspend fun familyInvites(): ApiResult<List<InviteRow>> =
+        client.rpc("list_family_invites").map { v ->
+            (v as? JSONArray ?: JSONArray()).objects().map { InviteRow(it.getString("id"), it.optString("email", ""), it.optString("role", "parent"), it.optString("status", ""), it.instant("expires_at")) }
+        }
+
+    suspend fun createInvite(email: String, role: String): ApiResult<NewInvite> =
+        client.rpc("create_family_invite", JSONObject().put("p_email", email.trim()).put("p_role", role)).map { v ->
+            val o = firstRow(v)!!
+            NewInvite(o.getString("invite_token"), OffsetDateTime.parse(o.getString("invite_expires_at")).toInstant())
+        }
+
+    suspend fun revokeInvite(id: String): ApiResult<Unit> = client.rpc("revoke_family_invite", JSONObject().put("p_invite_id", id)).map { Unit }
+    suspend fun removeMember(userId: String): ApiResult<Unit> = client.rpc("remove_member", JSONObject().put("p_user_id", userId)).map { Unit }
+    suspend fun setMemberRole(userId: String, role: String): ApiResult<Unit> = client.rpc("set_member_role", JSONObject().put("p_user_id", userId).put("p_role", role)).map { Unit }
+    suspend fun acceptInvite(token: String): ApiResult<Unit> = client.rpc("accept_family_invite", JSONObject().put("p_token", token.trim())).map { Unit }
+
+    suspend fun createAccessCode(childId: String, minutes: Int): ApiResult<AccessCode> =
+        client.rpc("create_access_code", JSONObject().put("p_child_id", childId).put("p_minutes", minutes)).map { v ->
+            val o = firstRow(v)!!
+            AccessCode(o.getString("code"), OffsetDateTime.parse(o.getString("expires_at")).toInstant(), o.optInt("minutes", minutes))
+        }
 
     suspend fun latestLocation(childId: String): ApiResult<LocPoint?> =
         client.select("latest_child_locations", "select=lat,lng,accuracy_m,recorded_at&child_id=eq.$childId").map { a ->

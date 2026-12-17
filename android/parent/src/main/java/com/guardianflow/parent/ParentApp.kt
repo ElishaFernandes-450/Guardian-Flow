@@ -52,6 +52,7 @@ import com.guardianflow.core.ui.GfTextButton
 import com.guardianflow.core.ui.IconBadge
 import com.guardianflow.core.ui.PrimaryButton
 import com.guardianflow.core.ui.ScreenTitle
+import com.guardianflow.core.ui.SecondaryButton
 import com.guardianflow.core.ui.StepDots
 import com.guardianflow.core.ui.Tone
 import com.guardianflow.core.security.PinRules
@@ -380,6 +381,7 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
 @Composable
 private fun FamilySetupScreen(repo: ParentRepo, onDone: () -> Unit) {
     var name by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -408,6 +410,27 @@ private fun FamilySetupScreen(repo: ParentRepo, onDone: () -> Unit) {
         }
         val e = error
         if (e != null) GfCard(tint = GfColors.BadSoft, borderColor = GfColors.BadSoft) { Text(e, color = GfColors.Bad) }
+        GfCard {
+            Text("Were you invited by another parent?", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+            Spacer(Modifier.height(6.dp))
+            Text("Sign in with the email they invited, then paste the invite code here.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = invite, onValueChange = { invite = it.filter { c -> !c.isWhitespace() }.take(200) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp), label = { Text("I have an invite code") },
+            )
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(if (busy) "Please wait…" else "Join with this code", enabled = invite.length >= 20 && !busy, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    when (val r = repo.acceptInvite(invite)) {
+                        is ApiResult.Ok -> onDone()
+                        is ApiResult.Err -> error = r.message
+                    }
+                    busy = false
+                }
+            })
+        }
         GfTextButton("Check again", onClick = onDone)
     }
 }
