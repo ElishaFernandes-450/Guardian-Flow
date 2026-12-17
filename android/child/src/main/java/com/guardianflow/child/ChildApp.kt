@@ -389,9 +389,13 @@ private fun HomeScreen(
     var view by remember { mutableStateOf<SupervisedView?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var running by remember { mutableStateOf(EnforcementService.isRunning(prefs)) }
     LaunchedEffect(resumeTick) {
+        EnforcementService.start(context)
         view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "")
     }
+    LaunchedEffect(Unit) { while (true) { running = EnforcementService.isRunning(prefs); delay(3000) } }
+    var detail by remember { mutableStateOf<String?>(null) }
     val lastSync = remember(resumeTick) { prefs.getLong("last_sync_ms", 0L) }
     val lastText = if (lastSync == 0L) "not yet"
     else Duration.ofMillis(System.currentTimeMillis() - lastSync).toMinutes().let { m -> if (m < 2) "just now" else if (m < 120) "$m min ago" else "${m / 60} h ago" }
@@ -465,22 +469,34 @@ private fun HomeScreen(
 
         Text("Screen time controls", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
         GfCard {
-            InfoRow(Icons.Filled.Settings, "Daily limit", v?.dailyLimitMin?.let { durText(it) } ?: "Off")
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { detail = "daily" }) { InfoRow(Icons.Filled.Settings, "Daily limit", v?.dailyLimitMin?.let { durText(it) } ?: "Off") }
             Spacer(Modifier.height(12.dp))
-            InfoRow(Icons.Filled.Home, "Downtime", v?.downtime ?: "Off")
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { detail = "downtime" }) { InfoRow(Icons.Filled.Home, "Downtime", v?.downtime ?: "Off") }
             Spacer(Modifier.height(12.dp))
-            InfoRow(Icons.Filled.Face, "School time", v?.school ?: "Off")
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { detail = "school" }) { InfoRow(Icons.Filled.Face, "School time", v?.school ?: "Off") }
             Spacer(Modifier.height(12.dp))
-            InfoRow(Icons.Filled.Lock, "Blocked apps", if (v == null) "…" else "${v.blockedApps} of ${v.totalApps} apps")
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { detail = "apps" }) { InfoRow(Icons.Filled.Lock, "Blocked apps", if (v == null) "…" else "${v.blockedApps} of ${v.totalApps} apps") }
+            if ((v?.bonusLeftMin ?: 0) > 0) {
+                Spacer(Modifier.height(12.dp))
+                InfoRow(Icons.Filled.CheckCircle, "Bonus time", "${durText(v!!.bonusLeftMin)} left. Limits are paused.", Tone.Good)
+            }
             if (v?.locked == true) {
                 Spacer(Modifier.height(12.dp))
                 InfoRow(Icons.Filled.Warning, "Phone locked by your parent", "Your parent can unlock it in the Guardian Flow Parents app.", Tone.Warn)
             }
         }
-        Text(
-            "These are the rules your parent set. This phone does not obey them yet. That comes in the next version.",
-            style = MaterialTheme.typography.bodySmall, color = GfColors.Muted,
-        )
+        GfCard(
+            tint = if (running) GfColors.GoodSoft else GfColors.WarnSoft,
+            borderColor = if (running) GfColors.GoodSoft else GfColors.WarnSoft,
+        ) {
+            InfoRow(
+                if (running) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                if (running) "Rules are on" else "Rules are not running right now",
+                if (running) "This phone follows these rules while it is on, even with no internet."
+                else "Open this app to switch them back on. Android may stop apps that run in the background.",
+                if (running) Tone.Good else Tone.Warn,
+            )
+        }
 
         GfCard {
             InfoRow(Icons.Filled.CheckCircle, "What your parent can see", "How long each app is used, the battery, and whether this app is switched on.", Tone.Good)
@@ -490,6 +506,23 @@ private fun HomeScreen(
         Spacer(Modifier.height(8.dp))
     }
 
+    val d = detail
+    if (d != null) {
+        val names = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        val (title, body) = when (d) {
+            "daily" -> "Daily limit" to (if (v?.dailyLimitMin == null) "No daily limit is set." else
+                "Today: ${durText((v.usedSeconds) / 60)} used of ${durText(v.dailyLimitMin)}.\n\nThe week:\n" + v.weekly.mapIndexed { i, m -> "${names[i]}  ${if (m >= 1440) "No limit" else durText(m)}" }.joinToString("\n"))
+            "downtime" -> "Downtime" to (if (v?.downtime == null) "Downtime is off." else "Apps are paused every night from ${v.downtime}. Calls still work.")
+            "school" -> "School time" to (if (v?.school == null) "School time is off." else "Apps are paused on school days from ${v.school}. Calls still work.")
+            else -> "Blocked and limited apps" to (
+                (if (v == null || v.blockedNames.isEmpty()) "No apps are blocked." else "Blocked:\n" + v.blockedNames.joinToString("\n")) +
+                    (if (v != null && v.limitedNames.isNotEmpty()) "\n\nWith a daily limit:\n" + v.limitedNames.joinToString("\n") else ""))
+        }
+        AlertDialog(
+            onDismissRequest = { detail = null }, title = { Text(title) }, text = { Text(body) },
+            confirmButton = { TextButton(onClick = { detail = null }) { Text("OK") } },
+        )
+    }
     if (dialog == "about") {
         AlertDialog(
             onDismissRequest = { dialog = null },

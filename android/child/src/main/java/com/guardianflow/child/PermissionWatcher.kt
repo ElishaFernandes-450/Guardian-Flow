@@ -53,6 +53,7 @@ object Sync {
             val up = deps.repo.uploadUsage(rows)
             if (up is ApiResult.Ok) prefs.edit().putLong("last_usage_ms", System.currentTimeMillis()).apply()
         }
+        try { InventorySync.run(ctx) } catch (e: Exception) { /* try again next time */ }
         return SyncOutcome.Ok
     }
 
@@ -63,6 +64,7 @@ object Sync {
             .remove("child_name").remove("family_name").remove("pending_device").remove("pending_pin").remove("pending_exp")
             .putString("notice", message).apply()
         PermissionWatcher.cancel(ctx)
+        EnforcementService.stop(ctx)
         return SyncOutcome.Unlinked
     }
 }
@@ -75,6 +77,7 @@ class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : Co
     override suspend fun doWork(): Result {
         val missing = PermissionChecks.missingRequired(ctx, ComponentName(ctx, GfAdminReceiver::class.java))
         if (missing.isNotEmpty()) notify(ctx, missing.joinToString { it.title })
+        EnforcementService.start(ctx)
         return try { Sync.run(ctx); Result.success() } catch (e: Exception) { Result.retry() }
     }
 

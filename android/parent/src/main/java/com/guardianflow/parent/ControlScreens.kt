@@ -76,16 +76,16 @@ internal fun TimeLimitsScreen(child: ChildRow, c: Controls, save: (JSONObject) -
         return
     }
     FlScreen("Time limits", onBack) {
-        FlSwitchBlock("Daily limit", "Set the total time that ${child.name} can spend on their devices daily", c.dailyEnabled) {
+        FlSwitchBlock("Daily limit", "Set the total time that ${child.name} can spend on their devices daily", c.dailyEnabled, icon = Icons.Filled.Timer) {
             save(JSONObject().put("daily_limit_enabled", it))
         }
         if (c.dailyEnabled) {
-            FlItem("Today", value = durText(c.todayLimit()), onClick = { sheet = "today" })
+            FlItem("Today", value = durText(c.todayLimit()), icon = Icons.Filled.Today, onClick = { sheet = "today" })
             val same = c.weekly.all { it == c.weekly[0] }
-            FlItem("Weekly schedule", subtitle = if (same) "${durText(c.weekly[0])} every day" else "Different on some days", onClick = { sheet = "every" })
+            FlItem("Weekly schedule", icon = Icons.Filled.DateRange, subtitle = if (same) "${durText(c.weekly[0])} every day" else "Different on some days", onClick = { sheet = "every" })
         }
         Spacer(Modifier.height(10.dp))
-        FlItem("App limits", subtitle = "Block, set time limits or choose unlimited time for individual apps", onClick = onAppLimits)
+        FlItem("App limits", icon = Icons.Filled.Block, subtitle = "Block, set time limits or choose unlimited time for individual apps", onClick = onAppLimits)
         Spacer(Modifier.height(10.dp))
         Text(
             "Eligible devices will lock when the daily limit is reached. Calls and apps set to unlimited will still be available.",
@@ -266,22 +266,22 @@ internal fun pickRange(ctx: Context, start: String, end: String, onDone: (String
 internal fun SchedulesScreen(child: ChildRow, c: Controls, save: (JSONObject) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     FlScreen("Schedules", onBack) {
-        FlSwitchBlock("Downtime", "Help ${child.name} sleep by limiting access on their devices at night", c.downtimeEnabled) {
+        FlSwitchBlock("Downtime", "Help ${child.name} sleep by limiting access on their devices at night", c.downtimeEnabled, icon = Icons.Filled.Bedtime) {
             save(JSONObject().put("downtime_enabled", it))
         }
         if (c.downtimeEnabled) {
             val pick = { pickRange(ctx, c.downtimeStart, c.downtimeEnd) { s, e -> save(JSONObject().put("downtime_start", s).put("downtime_end", e)) } }
-            FlItem("Tonight", value = "${c.downtimeStart}–${c.downtimeEnd}", onClick = pick)
-            FlItem("Weekly schedule", subtitle = "Every night, ${c.downtimeStart}–${c.downtimeEnd}", onClick = pick)
+            FlItem("Tonight", icon = Icons.Filled.Schedule, value = "${c.downtimeStart}–${c.downtimeEnd}", onClick = pick)
+            FlItem("Weekly schedule", icon = Icons.Filled.DateRange, subtitle = "Every night, ${c.downtimeStart}–${c.downtimeEnd}", onClick = pick)
         }
         Spacer(Modifier.height(8.dp))
-        FlSwitchBlock("School time", "Minimise distractions on ${child.name}'s devices during class", c.schoolEnabled) {
+        FlSwitchBlock("School time", "Minimise distractions on ${child.name}'s devices during class", c.schoolEnabled, icon = Icons.Filled.School) {
             save(JSONObject().put("school_enabled", it))
         }
         if (c.schoolEnabled) {
             val pick = { pickRange(ctx, c.schoolStart, c.schoolEnd) { s, e -> save(JSONObject().put("school_start", s).put("school_end", e)) } }
-            FlItem("Today", value = "${c.schoolStart}–${c.schoolEnd}", onClick = pick)
-            FlItem("Weekly schedule", subtitle = "Monday–Friday, ${c.schoolStart}–${c.schoolEnd}", onClick = pick)
+            FlItem("Today", icon = Icons.Filled.Schedule, value = "${c.schoolStart}–${c.schoolEnd}", onClick = pick)
+            FlItem("Weekly schedule", icon = Icons.Filled.DateRange, subtitle = "Monday–Friday, ${c.schoolStart}–${c.schoolEnd}", onClick = pick)
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -340,8 +340,8 @@ internal fun DeviceSettingsScreen(
             Spacer(Modifier.height(14.dp))
             FlPill("Edit device name", modifier = Modifier.fillMaxWidth(), onClick = { rename = true })
         }
-        FlItem("Activity", subtitle = "Apps and screen time for ${child.name}", onClick = onActivity)
-        FlItem("Lock screen settings", subtitle = if (c.lockMode == "emergency_only") "Emergency calling only" else "Unlimited-time apps", onClick = { lockSheet = true })
+        FlItem("Activity", icon = Icons.Filled.BarChart, subtitle = "Apps and screen time for ${child.name}", onClick = onActivity)
+        FlItem("Lock screen settings", icon = Icons.Filled.Lock, subtitle = if (c.lockMode == "emergency_only") "Emergency calling only" else "Unlimited-time apps", onClick = { lockSheet = true })
         Spacer(Modifier.height(8.dp))
         FlPill("Unlink this phone", modifier = Modifier.fillMaxWidth(), danger = true, onClick = { confirmUnlink = true })
         val e = error
@@ -414,7 +414,7 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
         if (child == null) {
             FlBlock { Text("Add a child first.", color = GfColors.Muted) }
         } else {
-            FlSwitchBlock("Location sharing", "Lets ${child.name}'s phone share where it is with you.", child.locationSharing) { on ->
+            FlSwitchBlock("Location sharing", "Lets ${child.name}'s phone share where it is with you.", child.locationSharing, icon = Icons.Filled.LocationOn) { on ->
                 scope.launch {
                     val r = repo.setLocationSharing(child.id, on)
                     error = (r as? ApiResult.Err)?.message

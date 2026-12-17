@@ -15,6 +15,10 @@ data class SupervisedView(
     val blockedApps: Int,
     val totalApps: Int,
     val locked: Boolean,
+    val weekly: List<Int> = emptyList(),
+    val blockedNames: List<String> = emptyList(),
+    val limitedNames: List<String> = emptyList(),
+    val bonusLeftMin: Int = 0,
 )
 
 private fun nice(t: String): String =
@@ -47,12 +51,23 @@ suspend fun ChildRepo.supervisedView(childId: String, deviceId: String): Supervi
         if (c.optBoolean("school_enabled", false)) school = nice(c.optString("school_start", "08:00")) + " – " + nice(c.optString("school_end", "15:00"))
         locked = !c.isNull("locked_at")
     }
-    val blocked = (client.select("app_rules", "select=package_id&child_id=eq.$childId&rule=eq.block") as? ApiResult.Ok)?.value?.length() ?: 0
+    val ruleRows = (client.select("app_rules", "select=app_name,rule,daily_limit_minutes&child_id=eq.$childId") as? ApiResult.Ok)?.value
+    val blockedNames = ArrayList<String>(); val limitedNames = ArrayList<String>()
+    if (ruleRows != null) for (i in 0 until ruleRows.length()) {
+        val r = ruleRows.optJSONObject(i) ?: continue
+        if (r.optString("rule") == "block") blockedNames.add(r.optString("app_name"))
+        if (r.optString("rule") == "limit") limitedNames.add(r.optString("app_name") + " · " + durText(r.optInt("daily_limit_minutes")))
+    }
+    val blocked = blockedNames.size
     val total = (client.select("installed_apps", "select=package_id&child_id=eq.$childId&uninstalled_at=is.null") as? ApiResult.Ok)?.value?.length() ?: 0
     var used = 0
     if (deviceId.isNotBlank()) {
         val u = (client.select("app_usage_daily", "select=seconds&device_id=eq.$deviceId&usage_date=eq.$today") as? ApiResult.Ok)?.value
         if (u != null) for (i in 0 until u.length()) used += u.optJSONObject(i)?.optInt("seconds", 0) ?: 0
     }
-    return SupervisedView(daily, used, down, school, blocked, total, locked)
+    val weekly = c?.optJSONObject("weekly_limits")?.let { w -> listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun").map { w.optInt(it, 120) } } ?: emptyList()
+    val bonusLeft = if (c == null || c.isNull("bonus_until")) 0 else try {
+        ((java.time.OffsetDateTime.parse(c.getString("bonus_until")).toInstant().epochSecond - java.time.Instant.now().epochSecond) / 60).toInt().coerceAtLeast(0)
+    } catch (e: Exception) { 0 }
+    return SupervisedView(daily, used, down, school, blocked, total, locked, weekly, blockedNames, limitedNames, bonusLeft)
 }

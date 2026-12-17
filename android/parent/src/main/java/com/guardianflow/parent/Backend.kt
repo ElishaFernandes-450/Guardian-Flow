@@ -165,8 +165,12 @@ class ParentRepo(val client: SupabaseClient) {
     suspend fun lock(childId: String, on: Boolean): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("locked_at", if (on) Instant.now().toString() else JSONObject.NULL))
 
-    suspend fun setBonus(childId: String, minutes: Int?): ApiResult<Unit> =
-        updateControls(childId, JSONObject().put("bonus_until", if (minutes == null) JSONObject.NULL else Instant.now().plusSeconds(minutes * 60L).toString()))
+    /** Giving bonus time also unlocks a manually locked phone, like Family Link. */
+    suspend fun setBonus(childId: String, minutes: Int?): ApiResult<Unit> {
+        val p = JSONObject().put("bonus_until", if (minutes == null) JSONObject.NULL else Instant.now().plusSeconds(minutes * 60L).toString())
+        if (minutes != null) p.put("locked_at", JSONObject.NULL)
+        return updateControls(childId, p)
+    }
 
     suspend fun setLocationSharing(childId: String, on: Boolean): ApiResult<Unit> =
         client.update("children", "id=eq.$childId", JSONObject().put("location_sharing_enabled", on))

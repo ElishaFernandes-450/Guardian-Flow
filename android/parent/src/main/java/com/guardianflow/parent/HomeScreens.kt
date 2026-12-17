@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -359,7 +360,7 @@ private fun BottomNav(current: Tab, onTab: (Tab) -> Unit) {
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         NavItem("Screen time", current == Tab.ScreenTime, { onTab(Tab.ScreenTime) }) { c -> BarsIcon(c) }
-        NavItem("Controls", current == Tab.Controls, { onTab(Tab.Controls) }) { c -> Icon(Icons.Filled.Person, null, tint = c, modifier = Modifier.size(24.dp)) }
+        NavItem("Controls", current == Tab.Controls, { onTab(Tab.Controls) }) { c -> Icon(Icons.Filled.SupervisorAccount, null, tint = c, modifier = Modifier.size(24.dp)) }
         NavItem("Location", current == Tab.Location, { onTab(Tab.Location) }) { c -> Icon(Icons.Filled.LocationOn, null, tint = c, modifier = Modifier.size(24.dp)) }
     }
 }
@@ -486,7 +487,7 @@ private fun ScreenTimeTab(
                 }
             }
             Text(
-                "Lock and Bonus time are saved. The Kids app does not lock the phone yet. That comes in build 2.",
+                "Lock and Bonus time reach the child's phone within a few seconds. They work only while the Kids app is running with its switches on.",
                 color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp),
             )
         }
@@ -496,9 +497,9 @@ private fun ScreenTimeTab(
             c?.dailyEnabled == true -> "Daily limit ${durText(c?.todayLimit() ?: 0)} today"
             else -> "Daily limit and app limits off"
         }
-        FlItem("Time limits", subtitle = dailyText, onClick = onTimeLimits)
+        FlItem("Time limits", subtitle = dailyText, icon = Icons.Filled.Timer, onClick = onTimeLimits)
         val sched = listOfNotNull(if (c?.downtimeEnabled == true) "Downtime on" else null, if (c?.schoolEnabled == true) "School time on" else null)
-        FlItem("Schedules", subtitle = if (sched.isEmpty()) "Downtime and school time off" else sched.joinToString(" · "), onClick = onSchedules)
+        FlItem("Schedules", icon = Icons.Filled.Bedtime, subtitle = if (sched.isEmpty()) "Downtime and school time off" else sched.joinToString(" · "), onClick = onSchedules)
         Spacer(Modifier.height(6.dp))
     }
 }
@@ -546,16 +547,16 @@ private fun ControlsTab(
                     Text(data.me?.familyName ?: "", style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
                 }
             }
-            FlItem("Block or limit apps", "Manage installed apps", onClick = onAppLimits)
-            FlItem("Time limits", "Daily limit and app limits", onClick = onTimeLimits)
-            FlItem("Schedules", "Downtime and school time", onClick = onSchedules)
-            FlItem("Web and search", "Website filter and SafeSearch", onClick = onWeb)
+            FlItem("Block or limit apps", "Manage installed apps", icon = Icons.Filled.Block, onClick = onAppLimits)
+            FlItem("Time limits", "Daily limit and app limits", icon = Icons.Filled.Timer, onClick = onTimeLimits)
+            FlItem("Schedules", "Downtime and school time", icon = Icons.Filled.Bedtime, onClick = onSchedules)
+            FlItem("Web and search", "Website filter and SafeSearch", icon = Icons.Filled.Public, onClick = onWeb)
             val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
-            FlItem("Signed-in devices", dev?.name ?: "No phone linked yet", onClick = { if (dev != null) onDevice() else onAddPhone(child) })
-            FlItem("Apps and screen time", "This week and today's most used apps", onClick = { onOpen(child.id) })
-            FlItem("Link another phone", "Make a one-time code and approve it", onClick = { onAddPhone(child) })
+            FlItem("Signed-in devices", dev?.name ?: "No phone linked yet", icon = Icons.Filled.PhoneAndroid, onClick = { if (dev != null) onDevice() else onAddPhone(child) })
+            FlItem("Apps and screen time", "This week and today's most used apps", icon = Icons.Filled.BarChart, onClick = { onOpen(child.id) })
+            FlItem("Link another phone", "Make a one-time code and approve it", icon = Icons.Filled.AddCircleOutline, onClick = { onAddPhone(child) })
         }
-        FlItem("Add a child", "Create another profile", onClick = onAddChild)
+        FlItem("Add a child", "Create another profile", icon = Icons.Filled.PersonAdd, onClick = onAddChild)
         if (child != null) {
             Spacer(Modifier.height(8.dp))
             com.guardianflow.core.ui.DangerButton(if (deleting) "Deleting…" else "Delete ${child.name}", enabled = !deleting, onClick = { confirmDelete = true })

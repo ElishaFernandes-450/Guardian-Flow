@@ -1,0 +1,302 @@
+package com.guardianflow.child
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.telecom.TelecomManager
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import com.guardianflow.core.net.ApiResult
+import com.guardianflow.core.policy.Policy
+import com.guardianflow.core.policy.PolicyEngine
+import com.guardianflow.core.policy.Reason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/** Reads the rules the parent saved. The last copy is kept on the phone so the rules still work with no internet. */
+object PolicyStore {
+    private fun mins(t: String?, fallback: Int): Int =
+        try { LocalTime.parse((t ?: "").take(5)).let { it.hour * 60 + it.minute } } catch (e: Exception) { fallback }
+
+    fun parse(controls: JSONObject, rules: JSONArray): Policy {
+        val keys = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        val w = controls.optJSONObject("weekly_limits")
+        val days = controls.optJSONArray("school_days")
+        val schoolDays = if (days == null) setOf(1, 2, 3, 4, 5) else (0 until days.length()).mapNotNull { i -> keys.indexOf(days.optString(i)).takeIf { it >= 0 }?.plus(1) }.toSet()
+        val bonus = if (controls.isNull("bonus_until")) 0L else try { java.time.OffsetDateTime.parse(controls.getString("bonus_until")).toInstant().toEpochMilli() } catch (e: Exception) { 0L }
+        val blocked = HashSet<String>(); val unlimited = HashSet<String>(); val limits = HashMap<String, Int>()
+        for (i in 0 until rules.length()) {
+            val r = rules.optJSONObject(i) ?: continue
+            val pkg = r.optString("package_id", "")
+            when (r.optString("rule", "")) {
+                "block" -> blocked.add(pkg); "allow" -> unlimited.add(pkg)
+                "limit" -> if (!r.isNull("daily_limit_minutes")) limits[pkg] = r.optInt("daily_limit_minutes")
+            }
+        }
+        return Policy(
+            version = controls.optString("updated_at", ""),
+            locked = !controls.isNull("locked_at"),
+            lockAllowsUnlimitedApps = controls.optString("lock_mode", "emergency_only") == "unlimited_apps",
+            bonusUntilMs = bonus,
+            dailyEnabled = controls.optBoolean("daily_limit_enabled", false),
+            weeklyMinutes = keys.map { w?.optInt(it, 120) ?: 120 },
+            todayMinutes = if (controls.isNull("today_limit_minutes")) null else controls.optInt("today_limit_minutes"),
+            todayDate = if (controls.isNull("today_limit_date")) null else controls.optString("today_limit_date"),
+            downtimeEnabled = controls.optBoolean("downtime_enabled", false),
+            downtimeStartMin = mins(controls.optString("downtime_start"), 21 * 60), downtimeEndMin = mins(controls.optString("downtime_end"), 7 * 60),
+            schoolEnabled = controls.optBoolean("school_enabled", false),
+            schoolStartMin = mins(controls.optString("school_start"), 8 * 60), schoolEndMin = mins(controls.optString("school_end"), 15 * 60),
+            schoolDays = schoolDays, blocked = blocked, appLimitMinutes = limits, unlimited = unlimited,
+        )
+    }
+
+    fun cached(prefs: SharedPreferences): Policy? {
+        val c = prefs.getString("policy_controls", null) ?: return null
+        return try { parse(JSONObject(c), JSONArray(prefs.getString("policy_rules", "[]"))) } catch (e: Exception) { null }
+    }
+
+    /** Asks the server. Returns null when there is no internet; the caller then keeps the last copy. */
+    suspend fun fetch(ctx: Context): Policy? {
+        val deps = ChildDeps.get(ctx)
+        val childId = deps.prefs.getString("child_id", "") ?: ""
+        if (childId.isBlank()) return null
+        val c = (deps.client.select("child_controls", "select=*&child_id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0) ?: return null
+        val rules = (deps.client.select("app_rules", "select=package_id,rule,daily_limit_minutes&child_id=eq.$childId") as? ApiResult.Ok)?.value ?: JSONArray()
+        deps.prefs.edit().putString("policy_controls", c.toString()).putString("policy_rules", rules.toString()).putLong("policy_fetched_ms", System.currentTimeMillis()).apply()
+        return parse(c, rules)
+    }
+}
+
+/** How long each app was on screen today, worked out from Android's app-switch events. Needs "Usage access". */
+object UsageToday {
+    class Result(val perApp: Map<String, Int>, val total: Int, val foreground: String?)
+
+    @Suppress("DEPRECATION")
+    fun compute(ctx: Context, zone: ZoneId, ignore: Set<String>): Result {
+        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val now = System.currentTimeMillis()
+        val start = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        val events = usm.queryEvents(start, now) ?: return Result(emptyMap(), 0, null)
+        val per = HashMap<String, Long>()
+        val resumed = HashMap<String, Long>()
+        var fg: String? = null
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val pkg = e.packageName ?: continue
+            when (e.eventType) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                    val s = resumed.remove(pkg)
+                    if (s != null) per[pkg] = (per[pkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
+                    if (fg == pkg) fg = null
+                }
+            }
+        }
+        val awake = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        if (awake) resumed.forEach { (pkg, s) -> per[pkg] = (per[pkg] ?: 0L) + (now - s).coerceAtLeast(0L) } else fg = null
+        val sec = per.filterKeys { it !in ignore }.mapValues { (it.value / 1000L).toInt() }
+        return Result(sec, sec.values.sum(), fg)
+    }
+}
+
+/** The full-screen "time is up" message. Drawn on top of the app that must stop. */
+class LockOverlay(private val ctx: Context) {
+    private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val main = Handler(Looper.getMainLooper())
+    private var view: View? = null
+    private var shownFor: String? = null
+
+    fun show(reason: Reason, appName: String) {
+        main.post {
+            if (!Settings.canDrawOverlays(ctx)) return@post
+            val key = reason.name + appName
+            if (view != null && shownFor == key) return@post
+            hideNow()
+            val root = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setBackgroundColor(0xFF1F2128.toInt()); setPadding(72, 72, 72, 72)
+            }
+            fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
+                text = s; textSize = size; setTextColor(color); gravity = Gravity.CENTER
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 16, 0, 16)
+            }
+            root.addView(text(reason.title, 32f, 0xFFFFFFFF.toInt(), true))
+            root.addView(text(reason.line, 17f, 0xFFC4C7D0.toInt()))
+            if (appName.isNotBlank()) root.addView(text(appName, 14f, 0xFF9EA3B0.toInt()))
+            root.addView(Button(ctx).apply {
+                text = "Call for help"
+                setOnClickListener {
+                    try { ctx.startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
+                }
+            })
+            root.addView(Button(ctx).apply {
+                text = "Go to the home screen"
+                setOnClickListener { goHome(ctx) }
+            })
+            root.addView(text("Your parent can change this in the Guardian Flow Parents app.", 13f, 0xFF9EA3B0.toInt()))
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE,
+            )
+            try { wm.addView(root, lp); view = root; shownFor = key } catch (e: Exception) { view = null }
+        }
+    }
+
+    fun hide() { main.post { hideNow() } }
+
+    private fun hideNow() {
+        view?.let { try { wm.removeView(it) } catch (e: Exception) {} }
+        view = null; shownFor = null
+    }
+
+    companion object {
+        fun goHome(ctx: Context) {
+            try { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
+        }
+    }
+}
+
+/**
+ * Runs while the phone is on and watches which app is open. When a rule says it must stop, it shows the time-up screen and sends
+ * the child to the home screen. Calls, the emergency dialer, the home screen and this app are never stopped.
+ * It is an ordinary app service, so it can be stopped by Android's battery rules or by someone with enough know-how; the parent sees that.
+ */
+class EnforcementService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+    private var overlay: LockOverlay? = null
+    @Volatile private var policy: Policy? = null
+    @Volatile private var fetching = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        overlay = LockOverlay(applicationContext)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        goForeground()
+        if (job?.isActive != true) job = scope.launch { loop() }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        job?.cancel(); overlay?.hide()
+        super.onDestroy()
+    }
+
+    private fun goForeground() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Parental controls", NotificationManager.IMPORTANCE_LOW))
+        val n: Notification = androidx.core.app.NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle("Guardian Flow Kids is on")
+            .setContentText("Your parent's screen-time rules are active on this phone.")
+            .setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(NOTIF_ID, n)
+    }
+
+    private fun launcherPackages(): Set<String> {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toSet()
+    }
+
+    private fun alwaysAllowed(): Set<String> {
+        val s = HashSet<String>()
+        s.add(packageName); s.add("com.android.systemui"); s.add("android"); s.add("com.android.emergency")
+        s.addAll(launcherPackages())
+        try { (getSystemService(Context.TELECOM_SERVICE) as TelecomManager).defaultDialerPackage?.let { s.add(it) } } catch (e: Exception) {}
+        return s
+    }
+
+    private fun label(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) { pkg }
+
+    private suspend fun loop() {
+        val prefs = ChildDeps.get(this).prefs
+        policy = PolicyStore.cached(prefs)
+        var lastFetch = 0L
+        var lastHome = 0L
+        while (scope.isActive) {
+            try {
+                if (!prefs.getBoolean("linked", false)) { stopSelf(); return }
+                val now = System.currentTimeMillis()
+                if (now - lastFetch > 15_000 && !fetching) {
+                    lastFetch = now; fetching = true
+                    scope.launch { try { PolicyStore.fetch(applicationContext)?.let { policy = it } } finally { fetching = false } }
+                }
+                val allowed = alwaysAllowed()
+                val zone = ZoneId.systemDefault()
+                val u = UsageToday.compute(this, zone, allowed)
+                prefs.edit().putLong("enf_tick_ms", now).apply()
+                val fg = u.foreground
+                val p = policy
+                if (p != null && fg != null) {
+                    val reason = PolicyEngine.decide(p, ZonedDateTime.now(zone), u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
+                    if (reason != null) {
+                        overlay?.show(reason, label(fg))
+                        if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
+                    } else overlay?.hide()
+                } else overlay?.hide()
+            } catch (e: Exception) { /* keep going: one bad tick must not stop the rules */ }
+            delay(2000)
+        }
+    }
+
+    companion object {
+        private const val CHANNEL = "gf_enforce"
+        private const val NOTIF_ID = 2001
+
+        fun start(ctx: Context) {
+            try { ContextCompat.startForegroundService(ctx, Intent(ctx, EnforcementService::class.java)) } catch (e: Exception) { /* Android refused: the watcher tries again */ }
+        }
+        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, EnforcementService::class.java)) }
+
+        /** True when the service has checked the rules in the last few seconds. */
+        fun isRunning(prefs: SharedPreferences): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < 15_000L
+    }
+}
+
+/** Starts the rules again after the phone restarts or this app is updated. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (ChildDeps.get(context).prefs.getBoolean("linked", false)) EnforcementService.start(context)
+    }
+}

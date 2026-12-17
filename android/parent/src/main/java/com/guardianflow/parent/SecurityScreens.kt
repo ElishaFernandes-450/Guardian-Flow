@@ -132,21 +132,21 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
     val bioStatus = remember(tick) { biometricStatus(ctx) }
 
     FlScreen("Security", onBack) {
-        FlItem("Automatic lock", "Locks when nobody touches the screen for this long", value = "$timeout min", onClick = { timeoutSheet = true })
-        FlSwitchBlock("Lock when I leave the app", "Locks as soon as you switch to another app. The screen turning off always locks.", leave) {
+        FlItem("Automatic lock", "Locks when nobody touches the screen for this long", icon = Icons.Filled.Timer, value = "$timeout min", onClick = { timeoutSheet = true })
+        FlSwitchBlock("Lock when I leave the app", "Locks as soon as you switch to another app. The screen turning off always locks.", leave, icon = Icons.Filled.ExitToApp) {
             lock.lockOnLeave = it; tick += 1
         }
         FlSwitchBlock(
             "Fingerprint or face unlock",
             if (bioStatus == "ready") "Your phone checks it. Guardian Flow never sees or stores it." else bioStatus,
-            bio,
+            bio, icon = Icons.Filled.Fingerprint,
         ) { on ->
             if (!on) { lock.biometric = false; tick += 1; note = null }
             else if (bioStatus != "ready") note = bioStatus
             else askBiometric(ctx, "Turn on fingerprint or face unlock", onOk = { lock.biometric = true; tick += 1; note = null }, onFail = { note = it })
         }
-        FlItem("App PIN", if (hasPin) "On. Tap to change or remove it." else "Not set. A PIN is a backup if the fingerprint fails.", onClick = { pinDialog = if (hasPin) "change" else "set" })
-        FlItem("Active sessions", "See where you are signed in and sign out other phones", onClick = { sessions = true })
+        FlItem("App PIN", if (hasPin) "On. Tap to change or remove it." else "Not set. A PIN is a backup if the fingerprint fails.", icon = Icons.Filled.Pin, onClick = { pinDialog = if (hasPin) "change" else "set" })
+        FlItem("Active sessions", "See where you are signed in and sign out other phones", icon = Icons.Filled.Devices, onClick = { sessions = true })
         val n = note
         if (n != null) Text(n, color = GfColors.Warn, modifier = Modifier.padding(6.dp))
         Spacer(Modifier.height(8.dp))

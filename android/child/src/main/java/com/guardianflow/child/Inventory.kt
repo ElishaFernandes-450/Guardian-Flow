@@ -1,0 +1,61 @@
+package com.guardianflow.child
+
+import android.content.Context
+import android.content.Intent
+import com.guardianflow.core.net.ApiResult
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.time.Instant
+
+/**
+ * Tells the family which apps are on this phone (names only, never what is inside them), so the parent can choose limits.
+ * The first list is the "already installed" baseline. Later, apps that appear are new, and apps that go are marked removed.
+ */
+object InventorySync {
+    private fun md5(s: String) = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    suspend fun run(ctx: Context) {
+        val deps = ChildDeps.get(ctx)
+        val prefs = deps.prefs
+        val familyId = prefs.getString("family_id", "") ?: ""
+        val childId = prefs.getString("child_id", "") ?: ""
+        val deviceId = prefs.getString("device_id", "") ?: ""
+        if (familyId.isBlank() || childId.isBlank() || deviceId.isBlank()) return
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != ctx.packageName }
+            .distinctBy { it.first }
+            .filter { it.first.matches(Regex("^[A-Za-z0-9._:-]{1,200}$")) }
+        val ids = apps.map { it.first }.sorted()
+        val hash = md5(ids.joinToString(","))
+        if (prefs.getString("inv_hash", null) == hash) return
+
+        if (!prefs.getBoolean("inv_initial_done", false)) {
+            val arr = JSONArray()
+            apps.forEach { (pkg, name) -> arr.put(JSONObject().put("package_id", pkg).put("name", name.take(120).ifBlank { pkg }).put("category", "other").put("source", "unknown")) }
+            val r = deps.client.rpc("submit_initial_inventory", JSONObject().put("p_apps", arr).put("p_hash", hash))
+            if (r is ApiResult.Ok) prefs.edit().putBoolean("inv_initial_done", true).putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
+            return
+        }
+        val now = Instant.now().toString()
+        val rows = JSONArray()
+        apps.forEach { (pkg, name) ->
+            rows.put(
+                JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId).put("package_id", pkg)
+                    .put("name", name.take(120).ifBlank { pkg }).put("category", "other").put("source", "unknown")
+                    .put("last_seen_at", now).put("uninstalled_at", JSONObject.NULL)
+            )
+        }
+        val up = deps.client.upsert("installed_apps", rows, "device_id,package_id")
+        if (up !is ApiResult.Ok) return
+        val before = (prefs.getString("inv_ids", "") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+        val gone = before - ids.toSet()
+        if (gone.isNotEmpty()) {
+            deps.client.update("installed_apps", "device_id=eq.$deviceId&package_id=in.(${gone.joinToString(",")})", JSONObject().put("uninstalled_at", now))
+        }
+        prefs.edit().putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
+    }
+}

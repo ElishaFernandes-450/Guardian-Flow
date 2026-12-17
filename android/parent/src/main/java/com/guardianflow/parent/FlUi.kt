@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
@@ -90,9 +91,10 @@ internal fun FlBlock(modifier: Modifier = Modifier, onClick: (() -> Unit)? = nul
 
 /** Title with a small grey line under it, and a chevron or a value on the right. */
 @Composable
-internal fun FlItem(title: String, subtitle: String? = null, value: String? = null, chevron: Boolean = true, onClick: (() -> Unit)? = null) {
+internal fun FlItem(title: String, subtitle: String? = null, value: String? = null, chevron: Boolean = true, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: (() -> Unit)? = null) {
     FlBlock(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) { Icon(icon, null, tint = GfColors.Ink, modifier = Modifier.size(26.dp)); Spacer(Modifier.width(20.dp)) }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal, fontSize = 17.sp), color = GfColors.Ink)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
@@ -116,9 +118,13 @@ internal fun FlSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
 
 /** A block with a title, a description and a switch on the right. */
 @Composable
-internal fun FlSwitchBlock(title: String, body: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun FlSwitchBlock(title: String, body: String?, checked: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onChange: (Boolean) -> Unit) {
     FlBlock {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Box(Modifier.size(52.dp).clip(CircleShape).background(GfColors.Panel), contentAlignment = Alignment.Center) { Icon(icon, null, tint = GfColors.Ink, modifier = Modifier.size(26.dp)) }
+                Spacer(Modifier.width(16.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal, fontSize = 17.sp), color = GfColors.Ink)
                 if (body != null) Text(body, style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
@@ -159,7 +165,7 @@ internal fun FlPill(text: String, modifier: Modifier = Modifier, filled: Boolean
 internal fun SavedOnlyNote() {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(GfColors.WarnSoft).padding(14.dp)) {
         Text(
-            "These settings are saved safely. The Kids app does not act on them yet. That comes in the next build.",
+            "The Kids app on the child's phone follows these settings while it is running with all its switches on. If the phone is off or the app was stopped, nothing is enforced. Your Parents app shows when that happens.",
             color = GfColors.Warn, style = MaterialTheme.typography.bodyMedium,
         )
     }
