@@ -114,7 +114,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -240,8 +240,10 @@ internal fun HomeScreen(
             if (s == Sub.Account) {
                 Column(Modifier.fillMaxSize().background(GfColors.Bg).statusBarsPadding()) {
                     Box(Modifier.padding(horizontal = 12.dp)) { BackRow(onBack = { sub = null }) }
-                    Box(Modifier.weight(1f)) { SettingsTab(data, repo, serverHost, onRefresh = { refreshNow() }, onSignedOut = onSignedOut) }
+                    Box(Modifier.weight(1f)) { SettingsTab(data, repo, serverHost, onRefresh = { refreshNow() }, onSignedOut = onSignedOut, onSecurity = { sub = Sub.Security }) }
                 }
+            } else if (s == Sub.Security) {
+                SecurityScreen(repo, onSignedOut = onSignedOut, onBack = { sub = null })
             } else if (s != null && child != null) {
                 if (c == null) {
                     FlScreen("Loading", onBack = { sub = null }) {
@@ -257,7 +259,7 @@ internal fun HomeScreen(
                         if (dev == null) { LaunchedEffect(Unit) { sub = null } }
                         else DeviceSettingsScreen(child, dev, c, repo, { p -> save(p) }, onActivity = { sub = null; onOpen(child.id) }, onChanged = { refreshNow() }, onBack = { sub = null })
                     }
-                    Sub.Account -> {}
+                    Sub.Account, Sub.Security -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -587,7 +589,7 @@ private fun ControlsTab(
 // ───────────── settings tab ─────────────
 
 @Composable
-private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit) {
+private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onRefresh: () -> Unit, onSignedOut: () -> Unit, onSecurity: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var deleteAccount by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
@@ -605,6 +607,7 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
             Text("Settings", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
         }
         GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
+        GfCard { SettingRow(Icons.Filled.Lock, "Security", "Screen lock, fingerprint, PIN and signed-in phones") { onSecurity() } }
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
         GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.5.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }

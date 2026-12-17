@@ -34,6 +34,7 @@ data class Controls(
         return if (todayMinutes != null && todayDate == today.toString()) todayMinutes else weekly[today.dayOfWeek.value - 1]
     }
 }
+data class SessionRow(val id: String, val created: Instant?, val updated: Instant?, val device: String, val ip: String?, val current: Boolean)
 data class InstApp(val packageId: String, val name: String, val firstSeen: Instant?)
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
 data class UsageApp(val name: String, val seconds: Int)
@@ -193,6 +194,19 @@ class ParentRepo(val client: SupabaseClient) {
         if (rule == "limit") row.put("daily_limit_minutes", minutes ?: 30)
         return client.insert("app_rules", row).map { Unit }
     }
+
+    suspend fun sessions(): ApiResult<List<SessionRow>> =
+        client.rpc("list_my_sessions").map { v ->
+            val a = v as? JSONArray ?: JSONArray()
+            a.objects().map { o ->
+                val ua = o.str("user_agent") ?: ""
+                val dev = Regex("\\(([^)]*)\\)").find(ua)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: ua.ifBlank { "Unknown device" }
+                SessionRow(o.getString("id"), o.instant("created_at"), o.instant("updated_at"), dev, o.str("ip"), o.optBoolean("is_current", false))
+            }
+        }
+
+    suspend fun revokeSession(id: String): ApiResult<Unit> =
+        client.rpc("revoke_my_session", JSONObject().put("p_session_id", id)).map { Unit }
 
     suspend fun notices(): ApiResult<List<Notice>> =
         client.select("notifications", "select=title,body,created_at&order=created_at.desc&limit=20").map { a ->

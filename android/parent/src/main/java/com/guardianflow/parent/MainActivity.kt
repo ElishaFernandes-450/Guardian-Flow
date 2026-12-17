@@ -3,7 +3,7 @@ package com.guardianflow.parent
 import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,7 +16,10 @@ import com.guardianflow.core.theme.AppBadge
 import com.guardianflow.core.theme.GfColors
 import com.guardianflow.core.theme.GfTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    /** Only a real touch or key press counts as activity for the lock. Background refreshes never come through here. */
+    override fun onUserInteraction() { super.onUserInteraction(); AppLock.touch() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(

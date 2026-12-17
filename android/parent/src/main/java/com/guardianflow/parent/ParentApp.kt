@@ -54,6 +54,8 @@ import com.guardianflow.core.ui.PrimaryButton
 import com.guardianflow.core.ui.ScreenTitle
 import com.guardianflow.core.ui.StepDots
 import com.guardianflow.core.ui.Tone
+import com.guardianflow.core.security.PinRules
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal sealed class Screen {
@@ -112,6 +114,35 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     }
     if (askExit) com.guardianflow.core.ui.ExitDialog(onCancel = { askExit = false })
 
+    // ───── screen lock: only touches reset the timer; background loading cannot keep the app open ─────
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lockSettings = remember { LockSettings.get(ctx) }
+    val protectedScreen = screen is Screen.Home || screen is Screen.AddPhone || screen is Screen.Approve || screen is Screen.Detail
+    LaunchedEffect(Unit) {
+        if (!AppLock.started) { AppLock.started = true; if (repo.client.hasSession) AppLock.locked = true }
+        while (true) {
+            delay(1000)
+            if (repo.client.hasSession && !AppLock.locked && PinRules.idleExpired(AppLock.idleMs(), lockSettings.timeoutMin)) AppLock.locked = true
+        }
+    }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (!repo.client.hasSession) return@LifecycleEventObserver
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START && PinRules.idleExpired(AppLock.idleMs(), lockSettings.timeoutMin)) AppLock.locked = true
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP && lockSettings.lockOnLeave) AppLock.locked = true
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: android.content.Intent?) { if (repo.client.hasSession) AppLock.locked = true }
+        }
+        ctx.registerReceiver(receiver, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF))
+        onDispose { ctx.unregisterReceiver(receiver) }
+    }
+
     suspend fun route() {
         screen = when {
             !prefs.getBoolean("welcomed", false) -> Screen.Welcome
@@ -132,6 +163,11 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     LaunchedEffect(Unit) { route() }
 
     Column(Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground)) {
+      if (AppLock.locked && protectedScreen) {
+        LockScreen(onSignOutToPassword = {
+            scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; screen = Screen.Auth }
+        })
+      } else {
         Box(Modifier.weight(1f)) {
             when (val s = screen) {
                 Screen.Boot -> BootScreen(onRetry = { scope.launch { route() } })
@@ -146,7 +182,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                     onAddPhone = { screen = Screen.AddPhone(it) },
                     onApprove = { d, n -> screen = Screen.Approve(d, n) },
                     onOpen = { screen = Screen.Detail(it) },
-                    onSignedOut = { repo.client.signOutLocal(); data.me = null; data.loaded = false; homeTab = 0; screen = Screen.Auth },
+                    onSignedOut = { scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; screen = Screen.Auth } },
                 )
                 is Screen.AddPhone -> AddPhoneScreen(
                     data = data, repo = repo, existing = s.child,
@@ -164,6 +200,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                 }
             }
         }
+      }
     }
 }
 

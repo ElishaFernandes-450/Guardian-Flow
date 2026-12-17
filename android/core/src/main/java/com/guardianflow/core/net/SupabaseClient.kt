@@ -28,6 +28,22 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
 
     fun signOutLocal() = store.clear()
 
+    /**
+     * Ends the login on the server, not only on this phone. [scope]: "local" = this phone, "global" = every phone,
+     * "others" = every phone except this one. For "local" this phone always forgets its login, even if the server could not be reached.
+     */
+    suspend fun signOut(scope: String = "local"): ApiResult<Unit> {
+        val hadToken = store.accessToken != null && cfg.isConfigured
+        val r = if (hadToken) raw("POST", "/auth/v1/logout?scope=$scope", "{}", useSession = true) else null
+        val ok = r == null || (r is Raw.Http && (r.status in 200..299 || r.status == 401))
+        if (scope == "local" || (scope == "global" && ok)) store.clear()
+        return when {
+            ok -> ApiResult.Ok(Unit)
+            r is Raw.Http -> r.toErr()
+            else -> ApiResult.Err("network", ErrorText.friendly("network", null, 0))
+        }
+    }
+
     // ───────── auth ─────────
 
     suspend fun signUp(email: String, password: String): ApiResult<SignUpOutcome> {
