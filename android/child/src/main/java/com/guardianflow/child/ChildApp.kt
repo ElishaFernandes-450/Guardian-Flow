@@ -372,6 +372,19 @@ private fun ConsentScreen(deps: ChildDeps.Deps, onLinked: () -> Unit, onBack: ()
 
 // ───────────────────────── Home ─────────────────────────
 
+private fun dailyText(v: SupervisedView?, names: List<String>): String {
+    val lim = v?.dailyLimitMin ?: return "No daily limit is set."
+    val week = v.weekly.mapIndexed { i, m -> names[i] + "  " + (if (m >= 1440) "No limit" else durText(m)) }.joinToString("\n")
+    return "Today: " + durText(v.usedSeconds / 60) + " used of " + durText(lim) + ".\n\nThe week:\n" + week
+}
+
+private fun appsText(v: SupervisedView?): String {
+    if (v == null) return "Loading…"
+    val blocked = if (v.blockedNames.isEmpty()) "No apps are blocked." else "Blocked:\n" + v.blockedNames.joinToString("\n")
+    val limited = if (v.limitedNames.isEmpty()) "" else "\n\nWith a daily limit:\n" + v.limitedNames.joinToString("\n")
+    return blocked + limited
+}
+
 @Composable
 private fun HomeScreen(
     prefs: SharedPreferences,
@@ -478,7 +491,7 @@ private fun HomeScreen(
             Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { detail = "apps" }) { InfoRow(Icons.Filled.Lock, "Blocked apps", if (v == null) "…" else "${v.blockedApps} of ${v.totalApps} apps") }
             if ((v?.bonusLeftMin ?: 0) > 0) {
                 Spacer(Modifier.height(12.dp))
-                InfoRow(Icons.Filled.CheckCircle, "Bonus time", "${durText(v!!.bonusLeftMin)} left. Limits are paused.", Tone.Good)
+                InfoRow(Icons.Filled.CheckCircle, "Bonus time", durText(v?.bonusLeftMin ?: 0) + " left. Limits are paused.", Tone.Good)
             }
             if (v?.locked == true) {
                 Spacer(Modifier.height(12.dp))
@@ -510,13 +523,10 @@ private fun HomeScreen(
     if (d != null) {
         val names = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
         val (title, body) = when (d) {
-            "daily" -> "Daily limit" to (if (v?.dailyLimitMin == null) "No daily limit is set." else
-                "Today: ${durText((v.usedSeconds) / 60)} used of ${durText(v.dailyLimitMin)}.\n\nThe week:\n" + v.weekly.mapIndexed { i, m -> "${names[i]}  ${if (m >= 1440) "No limit" else durText(m)}" }.joinToString("\n"))
-            "downtime" -> "Downtime" to (if (v?.downtime == null) "Downtime is off." else "Apps are paused every night from ${v.downtime}. Calls still work.")
-            "school" -> "School time" to (if (v?.school == null) "School time is off." else "Apps are paused on school days from ${v.school}. Calls still work.")
-            else -> "Blocked and limited apps" to (
-                (if (v == null || v.blockedNames.isEmpty()) "No apps are blocked." else "Blocked:\n" + v.blockedNames.joinToString("\n")) +
-                    (if (v != null && v.limitedNames.isNotEmpty()) "\n\nWith a daily limit:\n" + v.limitedNames.joinToString("\n") else ""))
+            "daily" -> "Daily limit" to dailyText(v, names)
+            "downtime" -> "Downtime" to (v?.downtime?.let { "Apps are paused every night from $it. Calls still work." } ?: "Downtime is off.")
+            "school" -> "School time" to (v?.school?.let { "Apps are paused on school days from $it. Calls still work." } ?: "School time is off.")
+            else -> "Blocked and limited apps" to appsText(v)
         }
         AlertDialog(
             onDismissRequest = { detail = null }, title = { Text(title) }, text = { Text(body) },
