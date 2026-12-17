@@ -10,6 +10,8 @@ import androidx.activity.enableEdgeToEdge
 import com.guardianflow.core.net.PrefsSessionStore
 import com.guardianflow.core.net.SupabaseClient
 import com.guardianflow.core.net.SupabaseConfig
+import com.guardianflow.core.theme.AppBadge
+import com.guardianflow.core.theme.GfColors
 import com.guardianflow.core.theme.GfTheme
 
 class MainActivity : ComponentActivity() {
@@ -23,6 +25,6 @@ class MainActivity : ComponentActivity() {
         val cfg = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
         val client = SupabaseClient(cfg, PrefsSessionStore(this, "gf_parent_session"))
         val host = cfg.baseUrl.removePrefix("https://").substringBefore("/").ifEmpty { "not set" }
-        setContent { GfTheme { ParentApp(prefs, ParentRepo(client), host) } }
+        setContent { GfTheme(badge = AppBadge("PARENT", GfColors.Primary)) { ParentApp(prefs, ParentRepo(client), host) } }
     }
 }

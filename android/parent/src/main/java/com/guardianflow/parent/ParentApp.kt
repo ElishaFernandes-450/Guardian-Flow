@@ -198,7 +198,7 @@ private fun NotConnectedScreen() {
 @Composable
 private fun WelcomeScreen(onDone: () -> Unit) {
     var page by remember { mutableIntStateOf(0) }
-    val titles = listOf("Welcome to Guardian Flow", "You stay in charge", "Simple and honest")
+    val titles = listOf("Welcome to Guardian Flow Parents", "You stay in charge", "Simple and honest")
     val bodies = listOf(
         "A calm place for your family to agree on screen time and keep phones safe.",
         "Every phone that joins needs your approval. You see how apps are used and whether the child app's switches are on.",

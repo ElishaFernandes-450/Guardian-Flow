@@ -27,6 +27,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,12 +58,34 @@ fun GfScreen(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
 
 @Composable
 fun GfLogo(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
-    Image(
-        painter = painterResource(R.drawable.gf_logo),
-        contentDescription = "Guardian Flow logo",
-        contentScale = ContentScale.Fit,
-        modifier = modifier.size(size),
-    )
+    val badge = com.guardianflow.core.theme.LocalAppBadge.current
+    if (badge == null) {
+        Image(
+            painter = painterResource(R.drawable.gf_logo),
+            contentDescription = "Guardian Flow logo",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
+    } else {
+        // Logo a little smaller, with a pill underneath: same look as the launcher icon.
+        val logo = size * 0.80f
+        Column(modifier.size(size), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(R.drawable.gf_logo),
+                contentDescription = "Guardian Flow " + badge.text.lowercase() + " logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(logo),
+            )
+            Spacer(Modifier.height(size * 0.01f))
+            Box(
+                Modifier.height(size * 0.19f).width(size * (if (badge.text.length > 4) 0.78f else 0.56f))
+                    .clip(RoundedCornerShape(50)).background(badge.color).border(BorderStroke(size.value.coerceAtLeast(24f).times(0.02f).dp, Color.White), RoundedCornerShape(50)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(badge.text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.105f).coerceAtLeast(8f).sp)
+            }
+        }
+    }
 }
 
 @Composable

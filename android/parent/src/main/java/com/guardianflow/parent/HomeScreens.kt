@@ -200,7 +200,7 @@ internal fun Avatar(name: String, color: Color, size: Dp = 34.dp) {
 @Composable
 private fun TopBar(kids: List<ChildRow>, idx: Int, alertCount: Int, onPick: (Int) -> Unit, onAdd: () -> Unit, onBell: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val name = kids.getOrNull(idx)?.name ?: "Guardian Flow"
+    val name = kids.getOrNull(idx)?.name ?: "Guardian Flow Parents"
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
             Row(
@@ -500,7 +500,7 @@ private fun SettingsTab(data: AppData, serverHost: String, onRefresh: () -> Unit
         }
         GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow 0.3.0 · server $serverHost") {} }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.3.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
         GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
         SecondaryButton("Sign out", onClick = { confirm = true })

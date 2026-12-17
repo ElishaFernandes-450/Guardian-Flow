@@ -12,6 +12,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import com.guardianflow.core.theme.AppBadge
+import com.guardianflow.core.theme.GfColors
 import com.guardianflow.core.theme.GfTheme
 
 class MainActivity : ComponentActivity() {
@@ -26,7 +28,7 @@ class MainActivity : ComponentActivity() {
         val deps = ChildDeps.get(this)
         val admin = ComponentName(this, GfAdminReceiver::class.java)
         setContent {
-            GfTheme {
+            GfTheme(badge = AppBadge("KIDS", GfColors.Teal)) {
                 ChildApp(
                     deps = deps, adminReceiver = admin, resumeTick = resumeTick,
                     requestNotifications = {

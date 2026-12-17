@@ -212,7 +212,7 @@ private fun JoinScreen(deps: ChildDeps.Deps, notice: String?, onRedeemed: (Redee
                     .addOnSuccessListener { barcode ->
                         val found = PairingRules.codeFromScan(barcode.rawValue)
                         if (found != null) submit(found)
-                        else error = "That picture is not a Guardian Flow code. Ask your parent to show the one in the Guardian Flow app."
+                        else error = "That picture is not a Guardian Flow Kids code. Ask your parent to show the one in the Guardian Flow Parents app."
                     }
                     .addOnFailureListener { error = "The scanner could not open. You can type the code below instead." }
             })
@@ -474,7 +474,7 @@ private fun LockPreview(kind: Int, onClose: () -> Unit) {
             Text(line, color = Color(0xFFC4C7D0), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.weight(1f))
             Text(
-                "Your parent can change screen time any time in the Guardian Flow app.",
+                "Your parent can change screen time any time in the Guardian Flow Parents app.",
                 color = Color(0xFF9EA3B0), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))

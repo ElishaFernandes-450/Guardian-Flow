@@ -162,7 +162,7 @@ internal fun AddPhoneScreen(
                 Text("On ${child?.name ?: "the child"}'s phone", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Open Guardian Flow Kids, tap \"Scan QR picture\" (or type the code). The phone will show a 6-digit number. " +
+                    "Open Guardian Flow Kids on the child's phone, tap \"Scan QR picture\" (or type the code). The phone will show a 6-digit number. " +
                         "This screen notices the phone by itself, then asks you to type that number.",
                     color = GfColors.Ink,
                 )

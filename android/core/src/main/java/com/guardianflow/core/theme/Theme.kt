@@ -50,8 +50,18 @@ private val GfShapes = Shapes(
     large = RoundedCornerShape(24.dp),
 )
 
+/** Small label shown on the logo inside the app: "KIDS" in the child app, "PARENT" in the parent app. */
+data class AppBadge(val text: String, val color: Color)
+
+val LocalAppBadge = androidx.compose.runtime.staticCompositionLocalOf<AppBadge?> { null }
+
 @Composable
-fun GfTheme(content: @Composable () -> Unit) {
+fun GfTheme(badge: AppBadge? = null, content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppBadge provides badge) { GfThemeInner(content) }
+}
+
+@Composable
+private fun GfThemeInner(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = lightColorScheme(
             primary = GfColors.Primary,

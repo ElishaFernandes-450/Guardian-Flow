@@ -104,7 +104,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
         WelcomePage(
             Icons.Filled.Phone, "Let's connect with your parent",
             "Your parent must say yes before this phone is linked. It only takes a minute.",
-            listOf("Ask your parent to open Guardian Flow on their phone", "They tap \"Add a child\" to show a picture (QR) and a short code", "You scan it, and they approve on their phone"),
+            listOf("Ask your parent to open Guardian Flow Parents on their phone", "They tap \"Add a child\" to show a picture (QR) and a short code", "You scan it, and they approve on their phone"),
         ),
     )
     val p = pages[page]
