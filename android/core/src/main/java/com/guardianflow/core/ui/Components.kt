@@ -48,7 +48,7 @@ import com.guardianflow.core.R
 import com.guardianflow.core.theme.GfColors
 
 /** The colourful backdrop used behind every screen: sky blue at the top fading to pale blue. */
-val GfBackground: Brush = Brush.verticalGradient(listOf(GfColors.BgTop, GfColors.Bg, GfColors.BgBottom))
+val GfBackground: Brush get() = Brush.verticalGradient(listOf(GfColors.BgTop, GfColors.Bg, GfColors.BgBottom))
 
 /** Whole-screen background with the soft blue wash. */
 @Composable
@@ -112,7 +112,7 @@ fun GfCard(
     }
 }
 
-val GfGradient: Brush = Brush.horizontalGradient(listOf(GfColors.Primary, GfColors.Teal))
+val GfGradient: Brush get() = Brush.horizontalGradient(listOf(GfColors.Primary, GfColors.Teal))
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -124,13 +124,13 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
-            contentColor = Color.White,
+            contentColor = GfColors.OnPrimary,
             disabledContainerColor = Color.Transparent,
             disabledContentColor = GfColors.Muted,
         ),
     ) {
         Box(
-            Modifier.fillMaxSize().background(if (enabled) GfGradient else Brush.horizontalGradient(listOf(Color(0xFFD5DCEB), Color(0xFFD5DCEB)))),
+            Modifier.fillMaxSize().background(if (enabled) GfGradient else Brush.horizontalGradient(listOf(GfColors.SoftBlue, GfColors.SoftBlue))),
             contentAlignment = Alignment.Center,
         ) { Text(text, style = MaterialTheme.typography.labelLarge) }
     }

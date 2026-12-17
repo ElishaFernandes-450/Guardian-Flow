@@ -11,7 +11,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 
 data class Me(val email: String?, val verified: Boolean, val familyId: String?, val familyName: String?, val role: String?)
-data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int?)
+data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int?, val locationSharing: Boolean = false)
 data class DeviceRow(
     val id: String, val childId: String, val name: String, val status: String,
     val lastSeen: Instant?, val approved: Boolean, val pendingExpires: Instant?, val battery: Int?, val switchesOk: Boolean?,
@@ -19,6 +19,23 @@ data class DeviceRow(
     val isPending: Boolean get() = status == "pending"
     val isActive: Boolean get() = status == "active"
 }
+data class Controls(
+    val lockedAt: Instant?, val lockMode: String, val bonusUntil: Instant?,
+    val dailyEnabled: Boolean, val weekly: List<Int>, val todayMinutes: Int?, val todayDate: String?,
+    val downtimeEnabled: Boolean, val downtimeStart: String, val downtimeEnd: String,
+    val schoolEnabled: Boolean, val schoolStart: String, val schoolEnd: String,
+    val webFilter: String, val safesearch: String,
+) {
+    val locked: Boolean get() = lockedAt != null
+    fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
+    /** Minutes allowed today: a one-day change wins over the weekly schedule. */
+    fun todayLimit(): Int {
+        val today = LocalDate.now()
+        return if (todayMinutes != null && todayDate == today.toString()) todayMinutes else weekly[today.dayOfWeek.value - 1]
+    }
+}
+data class InstApp(val packageId: String, val name: String, val firstSeen: Instant?)
+data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
 data class UsageApp(val name: String, val seconds: Int)
 data class DayTotal(val date: LocalDate, val seconds: Int)
 data class Notice(val title: String, val body: String, val createdAt: Instant?)
@@ -46,8 +63,8 @@ class ParentRepo(val client: SupabaseClient) {
     }
 
     suspend fun children(): ApiResult<List<ChildRow>> =
-        client.select("children", "select=id,name,daily_limit_minutes&order=created_at.asc").map { a ->
-            a.objects().map { ChildRow(it.getString("id"), it.getString("name"), if (it.isNull("daily_limit_minutes")) null else it.getInt("daily_limit_minutes")) }
+        client.select("children", "select=id,name,daily_limit_minutes,location_sharing_enabled&order=created_at.asc").map { a ->
+            a.objects().map { ChildRow(it.getString("id"), it.getString("name"), if (it.isNull("daily_limit_minutes")) null else it.getInt("daily_limit_minutes"), it.optBoolean("location_sharing_enabled", false)) }
         }
 
     suspend fun devices(): ApiResult<List<DeviceRow>> =
@@ -117,6 +134,64 @@ class ParentRepo(val client: SupabaseClient) {
             }
             (0 until days).map { i -> val d = from.plusDays(i.toLong()); DayTotal(d, sums[d] ?: 0) }
         }
+    }
+
+    // ───────── controls saved for each child (the Kids app will obey them in a later build) ─────────
+
+    private fun parseControls(o: JSONObject): Controls {
+        val w = o.optJSONObject("weekly_limits")
+        val keys = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        return Controls(
+            lockedAt = o.instant("locked_at"), lockMode = o.optString("lock_mode", "emergency_only"), bonusUntil = o.instant("bonus_until"),
+            dailyEnabled = o.optBoolean("daily_limit_enabled", false),
+            weekly = keys.map { w?.optInt(it, 120) ?: 120 },
+            todayMinutes = if (o.isNull("today_limit_minutes")) null else o.optInt("today_limit_minutes"),
+            todayDate = o.str("today_limit_date"),
+            downtimeEnabled = o.optBoolean("downtime_enabled", false),
+            downtimeStart = (o.str("downtime_start") ?: "21:00").take(5), downtimeEnd = (o.str("downtime_end") ?: "07:00").take(5),
+            schoolEnabled = o.optBoolean("school_enabled", false),
+            schoolStart = (o.str("school_start") ?: "08:00").take(5), schoolEnd = (o.str("school_end") ?: "15:00").take(5),
+            webFilter = o.optString("web_filter", "explicit"), safesearch = o.optString("safesearch", "filter"),
+        )
+    }
+
+    suspend fun controls(childId: String): ApiResult<Controls?> =
+        client.select("child_controls", "select=*&child_id=eq.$childId").map { a -> a.objects().firstOrNull()?.let { parseControls(it) } }
+
+    suspend fun updateControls(childId: String, patch: JSONObject): ApiResult<Unit> =
+        client.update("child_controls", "child_id=eq.$childId", patch)
+
+    suspend fun lock(childId: String, on: Boolean): ApiResult<Unit> =
+        updateControls(childId, JSONObject().put("locked_at", if (on) Instant.now().toString() else JSONObject.NULL))
+
+    suspend fun setBonus(childId: String, minutes: Int?): ApiResult<Unit> =
+        updateControls(childId, JSONObject().put("bonus_until", if (minutes == null) JSONObject.NULL else Instant.now().plusSeconds(minutes * 60L).toString()))
+
+    suspend fun setLocationSharing(childId: String, on: Boolean): ApiResult<Unit> =
+        client.update("children", "id=eq.$childId", JSONObject().put("location_sharing_enabled", on))
+
+    suspend fun renameDevice(deviceId: String, name: String): ApiResult<Unit> =
+        client.update("devices", "id=eq.$deviceId", JSONObject().put("name", name.trim()))
+
+    suspend fun installedApps(childId: String): ApiResult<List<InstApp>> =
+        client.select("installed_apps", "select=package_id,name,first_seen_at&child_id=eq.$childId&uninstalled_at=is.null&order=name.asc").map { a ->
+            a.objects().map { InstApp(it.getString("package_id"), it.optString("name", it.getString("package_id")), it.instant("first_seen_at")) }
+                .distinctBy { it.packageId }
+        }
+
+    suspend fun appRules(childId: String): ApiResult<List<AppRule>> =
+        client.select("app_rules", "select=package_id,rule,daily_limit_minutes&child_id=eq.$childId").map { a ->
+            a.objects().map { AppRule(it.getString("package_id"), it.getString("rule"), if (it.isNull("daily_limit_minutes")) null else it.getInt("daily_limit_minutes")) }
+        }
+
+    /** rule: "block", "limit" (with minutes), "allow" (unlimited) or null to remove the rule. */
+    suspend fun setAppRule(familyId: String, childId: String, app: InstApp, rule: String?, minutes: Int?): ApiResult<Unit> {
+        val d = client.delete("app_rules", "child_id=eq.$childId&package_id=eq.${java.net.URLEncoder.encode(app.packageId, "UTF-8")}")
+        if (d is ApiResult.Err || rule == null) return d
+        val row = JSONObject().put("family_id", familyId).put("child_id", childId).put("package_id", app.packageId)
+            .put("app_name", app.name.take(120).ifBlank { app.packageId }).put("category", "other").put("rule", rule)
+        if (rule == "limit") row.put("daily_limit_minutes", minutes ?: 30)
+        return client.insert("app_rules", row).map { Unit }
     }
 
     suspend fun notices(): ApiResult<List<Notice>> =

@@ -20,14 +20,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         val prefs = getSharedPreferences("gf_parent", Context.MODE_PRIVATE)
         val cfg = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
         val client = SupabaseClient(cfg, PrefsSessionStore(this, "gf_parent_session"))
         val host = cfg.baseUrl.removePrefix("https://").substringBefore("/").ifEmpty { "not set" }
-        setContent { GfTheme(badge = AppBadge("PARENT", GfColors.Primary)) {
+        setContent { GfTheme(badge = AppBadge("PARENT", android.graphics.Color.parseColor("#1764E8").let { androidx.compose.ui.graphics.Color(it) }), dark = true) {
             var splash by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(true) }
             if (splash) com.guardianflow.core.ui.GfSplash { splash = false } else ParentApp(prefs, ParentRepo(client), host)
         } }
