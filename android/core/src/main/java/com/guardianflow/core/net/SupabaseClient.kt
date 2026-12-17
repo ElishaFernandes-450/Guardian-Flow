@@ -9,6 +9,12 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** A two-step login method (an authenticator app). */
+data class MfaFactor(val id: String, val type: String, val status: String, val name: String)
+
+/** What the person types into their authenticator app to finish setup. */
+data class MfaEnrollment(val factorId: String, val secret: String, val uri: String)
+
 /** Result of creating an account. */
 sealed class SignUpOutcome {
     object SignedIn : SignUpOutcome()
@@ -63,6 +69,50 @@ class SupabaseClient(private val cfg: SupabaseConfig, private val store: Session
         val body = JSONObject().put("email", email.trim()).put("password", password)
         return sessionCall("/auth/v1/token?grant_type=password", body.toString())
     }
+
+    // ───────── password reset and two-step login ─────────
+
+    /** Asks the server to email a reset code. The server answers the same way whether or not the email has an account. */
+    suspend fun recoverPassword(email: String): ApiResult<Unit> =
+        when (val r = raw("POST", "/auth/v1/recover", JSONObject().put("email", email.trim()).toString(), useSession = false)) {
+            is Raw.Fail -> r.toErr()
+            is Raw.Http -> if (r.status in 200..299) ApiResult.Ok(Unit) else r.toErr()
+        }
+
+    /** Checks the emailed code. If it is right, this phone is signed in so a new password can be set. */
+    suspend fun verifyRecoveryCode(email: String, code: String): ApiResult<Unit> =
+        sessionCall("/auth/v1/verify", JSONObject().put("type", "recovery").put("email", email.trim()).put("token", code.trim()).toString())
+
+    suspend fun updatePassword(newPassword: String): ApiResult<Unit> =
+        authed("PUT", "/auth/v1/user", JSONObject().put("password", newPassword).toString()) { Unit }
+
+    suspend fun mfaFactors(): ApiResult<List<MfaFactor>> =
+        authed("GET", "/auth/v1/user", null) { text ->
+            val a = JSONObject(text).optJSONArray("factors") ?: JSONArray()
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+                MfaFactor(it.optString("id", ""), it.optString("factor_type", ""), it.optString("status", ""), it.optString("friendly_name", ""))
+            }
+        }
+
+    suspend fun mfaEnroll(friendlyName: String): ApiResult<MfaEnrollment> =
+        authed("POST", "/auth/v1/factors", JSONObject().put("factor_type", "totp").put("friendly_name", friendlyName).put("issuer", "Guardian Flow").toString()) { text ->
+            val j = JSONObject(text)
+            val t = j.getJSONObject("totp")
+            MfaEnrollment(j.getString("id"), t.getString("secret"), t.getString("uri"))
+        }
+
+    /** Checks a 6-digit code. If it is right, this phone's login is upgraded to the stronger two-step level. */
+    suspend fun mfaVerify(factorId: String, code: String): ApiResult<Unit> {
+        val ch = authed("POST", "/auth/v1/factors/$factorId/challenge", "{}") { text -> JSONObject(text).getString("id") }
+        if (ch is ApiResult.Err) return ch
+        val challengeId = (ch as ApiResult.Ok).value
+        return authed("POST", "/auth/v1/factors/$factorId/verify", JSONObject().put("challenge_id", challengeId).put("code", code.trim()).toString()) { text ->
+            saveSession(JSONObject(text)); Unit
+        }
+    }
+
+    suspend fun mfaUnenroll(factorId: String): ApiResult<Unit> =
+        authed("DELETE", "/auth/v1/factors/$factorId", null) { Unit }
 
     /** A child phone signs in without an email. The database only lets such a session redeem a pairing code. */
     suspend fun signInAnonymously(): ApiResult<Unit> = sessionCall("/auth/v1/signup", "{}")

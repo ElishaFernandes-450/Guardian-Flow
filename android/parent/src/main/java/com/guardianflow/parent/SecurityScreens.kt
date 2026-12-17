@@ -120,10 +120,16 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
     var timeoutSheet by remember { mutableStateOf(false) }
     var pinDialog by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
-    BackHandler(enabled = sessions) { sessions = false }
+    var twoStep by remember { mutableStateOf(false) }
+    var changePass by remember { mutableStateOf(false) }
+    BackHandler(enabled = sessions || twoStep) { sessions = false; twoStep = false }
 
     if (sessions) {
         SessionsScreen(repo, onSignedOut) { sessions = false }
+        return
+    }
+    if (twoStep) {
+        TwoStepScreen(repo) { twoStep = false }
         return
     }
 
@@ -148,6 +154,8 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
             else askBiometric(ctx, "Turn on fingerprint or face unlock", onOk = { lock.biometric = true; tick += 1; note = null }, onFail = { note = it })
         }
         FlItem("App PIN", if (hasPin) "On. Tap to change or remove it." else "Not set. A PIN is a backup if the fingerprint fails.", icon = Icons.Filled.Pin, onClick = { pinDialog = if (hasPin) "change" else "set" })
+        FlItem("Two-step login", "A 6-digit code from an authenticator app when you sign in", icon = Icons.Filled.Security, onClick = { twoStep = true })
+        FlItem("Change password", "Choose a new password. Other phones are signed out.", icon = Icons.Filled.Lock, onClick = { changePass = true })
         FlItem("Active sessions", "See where you are signed in and sign out other phones", icon = Icons.Filled.Devices, onClick = { sessions = true })
         val n = note
         if (n != null) Text(n, color = GfColors.Warn, modifier = Modifier.padding(6.dp))
@@ -159,12 +167,13 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
         Spacer(Modifier.height(6.dp))
         androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(GfColors.WarnSoft, androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(14.dp)) {
             Text(
-                "Not built yet: two-step login with an authenticator app, recovery codes, security alerts by email, passkeys for the website, and asking for your password again before big changes. Do not rely on them.",
+                "Not built yet: recovery codes for two-step login, security alerts by email, passkeys for the website, and asking for your password again before big changes. Do not rely on them.",
                 color = GfColors.Warn, style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
 
+    if (changePass) ChangePasswordDialog(repo) { changePass = false }
     if (timeoutSheet) {
         var pick by remember { mutableIntStateOf(timeout) }
         FlSheet("Automatic lock", "Choose how long the app can sit untouched before it locks.", onCancel = { timeoutSheet = false }, onDone = {

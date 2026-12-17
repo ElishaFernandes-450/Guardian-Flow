@@ -301,7 +301,15 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var good by remember { mutableStateOf(false) }
+    var forgot by remember { mutableStateOf(false) }
+    var mfaFactor by remember { mutableStateOf<com.guardianflow.core.net.MfaFactor?>(null) }
     val scope = rememberCoroutineScope()
+    val mf = mfaFactor
+    if (forgot) { ForgotPasswordScreen(repo, email, onSignedIn = { forgot = false; onSignedIn() }, onBack = { forgot = false }); return }
+    if (mf != null) {
+        MfaChallengeScreen(repo, mf, onDone = { mfaFactor = null; onSignedIn() }, onCancel = { mfaFactor = null; scope.launch { repo.client.signOut("local") } })
+        return
+    }
 
     val emailOk = email.contains("@") && email.contains(".") && email.trim().length >= 6
     val passOk = password.length >= 8
@@ -345,7 +353,10 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
                         }
                     } else {
                         when (val r = repo.client.signIn(email, password)) {
-                            is ApiResult.Ok -> onSignedIn()
+                            is ApiResult.Ok -> when (val f = repo.verifiedFactor()) {
+                                is ApiResult.Ok -> if (f.value != null) mfaFactor = f.value else onSignedIn()
+                                is ApiResult.Err -> { good = false; message = f.message; repo.client.signOut("local") }
+                            }
                             is ApiResult.Err -> { good = false; message = r.message }
                         }
                     }
@@ -360,6 +371,7 @@ private fun AuthScreen(repo: ParentRepo, onSignedIn: () -> Unit) {
             }
         }
         GfTextButton(if (creating) "I already have an account" else "Create a new account", onClick = { creating = !creating; message = null })
+        if (!creating) GfTextButton("Forgot password?", onClick = { forgot = true; message = null })
     }
 }
 

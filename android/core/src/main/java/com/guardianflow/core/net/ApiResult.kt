@@ -30,6 +30,11 @@ object ErrorText {
             c == "weak_password" -> "That password is too easy to guess. Use at least 8 characters with a mix of letters and numbers."
             c == "over_email_send_rate_limit" || c == "over_request_rate_limit" || httpStatus == 429 ->
                 "Too many tries for now. Please wait a few minutes and try again."
+            c == "otp_expired" || c == "otp_invalid" || m.contains("token has expired or is invalid") -> "That code is wrong or has expired. Ask for a new one."
+            c == "mfa_verification_failed" || m.contains("invalid totp code") -> "That 6-digit code is not right. Check the code in your authenticator app and try again."
+            c == "mfa_challenge_expired" -> "That code took too long. Please try again."
+            c == "same_password" || m.contains("different from the old password") -> "Choose a password you have not used before."
+            c == "reauthentication_needed" || m.contains("reauthentication") -> "For safety, please use \"Forgot password\" on the sign-in screen to set a new password."
             c == "anonymous_provider_disabled" -> "This server is not set up for child phones yet. The owner needs to switch on anonymous sign-ins."
             c == "signup_disabled" -> "New accounts are switched off on this server."
             c == "email_not_verified" || m.contains("email_not_verified") -> "Please confirm your email address first."

@@ -607,6 +607,10 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
     var typed by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var delError by remember { mutableStateOf<String?>(null) }
+    var exportAsk by remember { mutableStateOf(false) }
+    var exportBusy by remember { mutableStateOf(false) }
+    var exportMsg by remember { mutableStateOf<String?>(null) }
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val me = data.me
     Column(
@@ -620,6 +624,9 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
         }
         GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Security", "Screen lock, fingerprint, PIN and signed-in phones") { onSecurity() } }
+        GfCard { SettingRow(Icons.Filled.Share, "Download my family's data", "One file with your children, phones, rules and activity") { exportAsk = true } }
+        val em = exportMsg
+        if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
         GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.5.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
@@ -627,6 +634,27 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
         SecondaryButton("Sign out", onClick = { confirm = true })
         com.guardianflow.core.ui.DangerButton("Delete my account", onClick = { typed = ""; delError = null; deleteAccount = true })
         Spacer(Modifier.height(8.dp))
+    }
+    if (exportAsk) {
+        AlertDialog(
+            onDismissRequest = { if (!exportBusy) exportAsk = false },
+            title = { Text("Download your family's data?") },
+            text = { Text("This makes one file with your family's information, including where your child's phone was. Only share it with people you trust. It does not include passwords or pairing codes.") },
+            confirmButton = {
+                TextButton(enabled = !exportBusy, onClick = {
+                    exportBusy = true; exportMsg = "Collecting…"
+                    scope.launch {
+                        try {
+                            val json = FamilyExport.build(repo, data.me)
+                            FamilyExport.share(appCtx, json)
+                            exportMsg = "Your file is ready."
+                        } catch (e: Exception) { exportMsg = "Could not make the file. Please try again." }
+                        exportBusy = false; exportAsk = false
+                    }
+                }) { Text(if (exportBusy) "Please wait…" else "Make the file") }
+            },
+            dismissButton = { TextButton(enabled = !exportBusy, onClick = { exportAsk = false }) { Text("Cancel") } },
+        )
     }
     if (deleteAccount) {
         AlertDialog(
