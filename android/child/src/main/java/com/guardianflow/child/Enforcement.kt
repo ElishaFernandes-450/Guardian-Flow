@@ -121,7 +121,7 @@ object PolicyStore {
  * It only reads the new events each time, so it stays light on the battery.
  */
 class UsageTracker(private val ctx: Context) {
-    class Result(val perApp: Map<String, Int>, val total: Int, val foreground: String?)
+    class Result(val perApp: Map<String, Int>, val total: Int, val foreground: String?, val foregroundClass: String? = null)
 
     private val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
     private var day: java.time.LocalDate? = null
@@ -129,6 +129,7 @@ class UsageTracker(private val ctx: Context) {
     private val per = HashMap<String, Long>()
     private val resumed = HashMap<String, Long>()
     private var fg: String? = null
+    private var fgClass: String? = null
 
     @Suppress("DEPRECATION")
     fun update(zone: ZoneId, ignore: Set<String>): Result {
@@ -145,11 +146,11 @@ class UsageTracker(private val ctx: Context) {
                 events.getNextEvent(e)
                 val pkg = e.packageName ?: continue
                 when (e.eventType) {
-                    UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg }
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg; fgClass = e.className }
                     UsageEvents.Event.MOVE_TO_BACKGROUND -> {
                         val s = resumed.remove(pkg)
                         if (s != null) per[pkg] = (per[pkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
-                        if (fg == pkg) fg = null
+                        if (fg == pkg) { fg = null; fgClass = null }
                     }
                 }
             }
@@ -159,7 +160,7 @@ class UsageTracker(private val ctx: Context) {
         val total = HashMap<String, Long>(per)
         if (awake) resumed.forEach { (pkg, s) -> total[pkg] = (total[pkg] ?: 0L) + (now - s).coerceAtLeast(0L) }
         val sec = total.filterKeys { it !in ignore }.mapValues { (it.value / 1000L).toInt() }
-        return Result(sec, sec.values.sum(), if (awake) fg else null)
+        return Result(sec, sec.values.sum(), if (awake) fg else null, if (awake) fgClass else null)
     }
 }
 
@@ -261,14 +262,43 @@ class LockOverlay(private val ctx: Context) {
             bottom.addView(emergencyList)
             root.addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             try { wm.addView(root, lp); view = root; shownFor = key } catch (e: Exception) { view = null }
+            addStatusBarBlocker()
         }
     }
 
     fun hide() { main.post { hideNow() } }
 
+    private var blocker: View? = null
+
+    /**
+     * Best effort: a thin see-through window over the status bar that swallows touches, so the notification shade is harder to pull down.
+     * Android does not promise this works on every phone. Only Device Owner mode can fully lock the shade.
+     */
+    private fun addStatusBarBlocker() {
+        try {
+            if (blocker != null) return
+            val resId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+            val h = (if (resId > 0) ctx.resources.getDimensionPixelSize(resId) else 96) + 24
+            val v = View(ctx).apply { setBackgroundColor(0x01000000); setOnTouchListener { _, _ -> true } }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT,
+            )
+            lp.gravity = Gravity.TOP
+            wm.addView(v, lp); blocker = v
+        } catch (e: Exception) { blocker = null }
+    }
+
+    /** Close the notification shade if it was opened (Android 11 and older honour this; newer versions ignore it). */
+    fun closeShade() {
+        try { ctx.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) } catch (e: Exception) {}
+    }
+
     private fun hideNow() {
         view?.let { try { wm.removeView(it) } catch (e: Exception) {} }
-        view = null; shownFor = null
+        blocker?.let { try { wm.removeView(it) } catch (e: Exception) {} }
+        view = null; blocker = null; shownFor = null
     }
 
     companion object {
@@ -418,13 +448,13 @@ class EnforcementService : Service() {
         scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } }
     }
 
-    private fun redeem(code: String, done: (String) -> Unit) {
+    private fun redeem(code: String, done: (String) -> Unit, forSettings: Boolean = false) {
         scope.launch {
             val msg = try {
                 when (val r = ChildDeps.get(applicationContext).repo.redeemAccessCode(code)) {
                     is ApiResult.Ok -> {
                         val o = r.value as? JSONObject
-                        if (o?.optBoolean("ok", false) == true) { forceFetch = true; "Unlocked for " + o.optInt("minutes") + " minutes." }
+                        if (o?.optBoolean("ok", false) == true) { forceFetch = true; if (forSettings) ChildDeps.get(applicationContext).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 10 * 60_000L).apply(); "Unlocked for " + o.optInt("minutes") + " minutes." }
                         else if (o?.optString("error") == "too_many_attempts") "Too many tries. Please wait 10 minutes."
                         else "That code is not right. Check it with your parent."
                     }
@@ -502,6 +532,13 @@ class EnforcementService : Service() {
                 }
                 val zdt = ZonedDateTime.now(zone)
 
+                // The pages that can uninstall Guardian Flow or switch off its device admin are locked behind the parent's code.
+                if (p != null && awake && fg != null && SettingsGuard.isProtectedPage(fg, u.foregroundClass) && now > prefs.getLong("settings_ok_until", 0L)) {
+                    covering = true
+                    overlay?.show(Reason.SETTINGS_LOCKED, "", p.emergencyContacts, onCode = { code, done -> redeem(code, done, true) })
+                    delay(1000); continue
+                }
+
                 // Whole-phone rules (lock, bedtime, school, daily limit) cover the whole screen, whichever app is open.
                 // Calls and the emergency dialer stay usable. Skipped when the parent allowed unlimited apps.
                 if (p != null && awake && (fg == null || fg !in phone)) {
@@ -511,7 +548,8 @@ class EnforcementService : Service() {
                     if (wholePhone && wide != null && !unlimitedAllowed) {
                         covering = true
                         overlay?.show(wide, "", p.emergencyContacts, onAsk = { askMore() }, onCode = { code, done -> redeem(code, done) })
-                        delay(2000); continue
+                        overlay?.closeShade()
+                        delay(1500); continue
                     }
                 }
 
@@ -564,5 +602,30 @@ suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (ChildDeps.get(context).prefs.getBoolean("linked", false)) EnforcementService.start(context)
+    }
+}
+
+
+/**
+ * Locks the Android pages that can uninstall Guardian Flow or turn off its device admin (App info, Device admin apps, Uninstall).
+ * It reads which screen is open from Android's usage log, so it is a strong deterrent, not a guarantee:
+ * other routes (such as another phone user, safe mode, or a factory reset) still exist.
+ * Only Device Owner mode can truly block uninstall.
+ */
+object SettingsGuard {
+    private val words = listOf("InstalledAppDetails", "AppInfo", "ApplicationsDetails", "AppDetails", "DeviceAdmin", "Uninstall", "ManageApplications", "AppDashboard", "AllApps", "ApplicationManager")
+    private val installers = listOf("packageinstaller", "permissioncontroller")
+
+    fun isProtectedPage(pkg: String, cls: String?): Boolean {
+        val c = cls ?: return false
+        val settingsLike = pkg.contains("settings", true) || pkg.contains("appmanager", true) || pkg.contains("securitycenter", true) || pkg.contains("miui", true) || installers.any { pkg.contains(it, true) }
+        if (!settingsLike) return false
+        if (pkg.contains("permissioncontroller", true)) return c.contains("Uninstall", true)
+        return words.any { c.contains(it, true) }
+    }
+
+    /** Called when Guardian Flow itself sends the child to a setup page, so the setup can finish. Lasts 2 minutes. */
+    fun allowBriefly(ctx: Context) {
+        try { ChildDeps.get(ctx).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 120_000L).apply() } catch (e: Exception) {}
     }
 }

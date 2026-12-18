@@ -472,7 +472,7 @@ private fun HomeScreen(
         Text("Screen time today", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
         GfCard {
             val usedMin = (v?.usedSeconds ?: 0) / 60
-            Text(if (v == null) "…" else "${usedMin}m used", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
+            Text(if (v == null) "…" else "${durText(usedMin)} used", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
             val lim = v?.dailyLimitMin
             if (lim != null) {
                 Spacer(Modifier.height(8.dp))

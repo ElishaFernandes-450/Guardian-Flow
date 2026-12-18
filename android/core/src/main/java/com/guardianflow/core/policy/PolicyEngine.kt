@@ -11,6 +11,7 @@ enum class Reason(val title: String, val line: String) {
     DAILY_LIMIT("Time is up", "You have used all of today's screen time."),
     APP_BLOCKED("App blocked", "Your parent blocked this app."),
     APP_LIMIT("App time is up", "You have used all of today's time for this app."),
+    SETTINGS_LOCKED("Settings are locked", "This page can only be changed by your parent."),
     LOCATION_OFF("Turn location on", "Your parent needs Location (GPS) switched on. Tap the button below to switch it on."),
 }
 

@@ -210,7 +210,7 @@ internal fun PermissionsScreen(
                             requestNotifications()
                         } else {
                             try {
-                                context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
+                                SettingsGuard.allowBriefly(context); context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
                             } catch (e: ActivityNotFoundException) {
                                 Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show()
                             }
@@ -245,6 +245,7 @@ internal fun PermissionsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     adminHelp = false
+                    SettingsGuard.allowBriefly(context)
                     val direct = android.content.Intent().setClassName("com.android.settings", "com.android.settings.DeviceAdminSettings").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     try { context.startActivity(direct) }
                     catch (e: Exception) {
@@ -272,6 +273,7 @@ internal fun PermissionsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showHelp = false
+                    SettingsGuard.allowBriefly(context)
                     context.startActivity(PermissionChecks.appInfoIntent(context))
                 }) { Text("Open app info") }
             },
