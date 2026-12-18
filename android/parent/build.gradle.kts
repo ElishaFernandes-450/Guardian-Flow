@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.8.0"
+        versionName = "0.9.0"
         // Public values (the anon key is protected by the database's row-level security). Never a secret key.
         fun cfg(name: String): String =
             ((project.findProperty(name) as String?) ?: System.getenv(name) ?: "").replace("\"", "").replace("\\", "").trim()

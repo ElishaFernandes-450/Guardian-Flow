@@ -48,6 +48,7 @@ data class UsageApp(val name: String, val seconds: Int, val packageId: String? =
 data class DayTotal(val date: LocalDate, val seconds: Int)
 data class Notice(val title: String, val body: String, val createdAt: Instant?)
 data class NewCode(val code: String, val expiresAt: Instant)
+data class ActivityRow(val packageId: String, val appName: String, val title: String, val startedAt: Instant, val endedAt: Instant)
 
 private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k, "").ifEmpty { null }
 private fun JSONObject.instant(k: String): Instant? = str(k)?.let { try { OffsetDateTime.parse(it).toInstant() } catch (e: Exception) { null } }
@@ -192,6 +193,22 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun liveFrame(familyId: String, childId: String): ApiResult<ByteArray> =
         client.downloadObject("live-view", "$familyId/$childId/frame.jpg", fresh = true)
+
+    /** The silent text log: which app was open and what its on-screen title said. No picture is ever part of this. */
+    suspend fun activityLog(childId: String, day: LocalDate): ApiResult<List<ActivityRow>> {
+        val from = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
+        val to = from.plusSeconds(86_400)
+        return client.select(
+            "app_activity_log",
+            "select=package_id,app_name,title,started_at,ended_at&child_id=eq.$childId&started_at=gte.$from&started_at=lt.$to&order=started_at.desc&limit=300",
+        ).map { a ->
+            a.objects().mapNotNull { o ->
+                val s = o.instant("started_at"); val e = o.instant("ended_at")
+                if (s == null || e == null) null
+                else ActivityRow(o.optString("package_id", ""), o.optString("app_name").ifBlank { o.optString("package_id", "") }, o.optString("title", ""), s, e)
+            }
+        }
+    }
 
     suspend fun lock(childId: String, on: Boolean): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("locked_at", if (on) Instant.now().toString() else JSONObject.NULL))

@@ -167,6 +167,7 @@ internal fun SetupWizard(onDone: () -> Unit) {
                 Tick("Location: Allow all the time, and GPS on", "So you can see where the phone is")
                 Tick("Battery: Unrestricted", "So limits keep working")
                 Tick("Device administrator", "Makes removing the app harder")
+                Tick("Activity log (optional)", "A quiet text list of apps and screen titles, such as video names")
                 Spacer(Modifier.height(4.dp))
                 FlBlock { Text("Keep OFF on your child's phone: Battery saver for Guardian Flow, and anything that closes background apps. Do not remove Guardian Flow from Device admin apps.", color = GfColors.Muted) }
                 FlBlock { Text("Please also turn on two-step login for your account later: Settings, then Security, then Two-step login.", color = GfColors.Muted) }

@@ -162,6 +162,7 @@ private fun permIcon(p: Perm): ImageVector = when (p) {
     Perm.BATTERY -> Icons.Filled.Build
     Perm.DEVICE_ADMIN -> Icons.Filled.Lock
     Perm.LOCATION -> Icons.Filled.LocationOn
+    Perm.ACTIVITY_LOG -> Icons.Filled.List
 }
 
 @Composable
@@ -321,7 +322,11 @@ internal fun SetupGuideScreen(onDone: () -> Unit) {
             Text("Battery saver for Guardian Flow Kids\nPause app activity if unused (Remove permissions if app is unused)\nAnything that closes background apps", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
         }
         GfCard {
-            Text("4. Good to know", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("4. Optional", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Activity log: a quiet text list of apps and screen titles. Not required; turned on once in Settings if your parent asks for it.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
+        GfCard {
+            Text("5. Good to know", fontWeight = FontWeight.Bold, color = GfColors.Navy)
             Text("Guardian Flow Kids only uses what is listed here. It does not read messages, photos or passwords. If a setting is switched off later, your parent is told and the controls stop working.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
         }
         PrimaryButton("Start", onClick = onDone)

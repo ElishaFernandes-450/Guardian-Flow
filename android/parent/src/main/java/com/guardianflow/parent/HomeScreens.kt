@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live, ActivityLog }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -245,7 +245,7 @@ internal fun HomeScreen(
                             child, data, repo, onAddChild, onAddPhone, onOpen,
                             onAppLimits = { sub = Sub.AppLimits }, onTimeLimits = { sub = Sub.TimeLimits }, onSchedules = { sub = Sub.Schedules },
                             onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device }, onAccessCode = { sub = Sub.AccessCode },
-                            onEmergency = { sub = Sub.Emergency }, onLive = { sub = Sub.Live }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
+                            onEmergency = { sub = Sub.Emergency }, onLive = { sub = Sub.Live }, onActivityLog = { sub = Sub.ActivityLog }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
                         ) { selected = 0 }
                         Tab.Location -> LocationTab(child, repo, data)
                     }
@@ -270,6 +270,8 @@ internal fun HomeScreen(
             } else if (s == Sub.Live && child != null) {
                 val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
                 LiveScreen(child, me?.familyId, dev?.id, kidsAppIsOld(dev?.appVersion), repo, onBack = { sub = null })
+            } else if (s == Sub.ActivityLog && child != null) {
+                ActivityLogScreen(child, me?.familyId, repo, onBack = { sub = null })
             } else if (s != null && child != null) {
                 if (c == null) {
                     FlScreen("Loading", onBack = { sub = null }) {
@@ -286,7 +288,7 @@ internal fun HomeScreen(
                         if (dev == null) { LaunchedEffect(Unit) { sub = null } }
                         else DeviceSettingsScreen(child, dev, c, repo, { p -> save(p) }, onActivity = { sub = null; onOpen(child.id) }, onChanged = { refreshNow() }, onBack = { sub = null })
                     }
-                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.Live -> {}
+                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.Live, Sub.ActivityLog -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -569,7 +571,7 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick:
 private fun ControlsTab(
     child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
     onOpen: (String) -> Unit, onAppLimits: () -> Unit, onTimeLimits: () -> Unit, onSchedules: () -> Unit,
-    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onLive: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
+    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onLive: () -> Unit, onActivityLog: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -594,7 +596,8 @@ private fun ControlsTab(
             FlItem("Web and search", "Website filter and SafeSearch", icon = Icons.Filled.Public, onClick = onWeb)
             FlItem("Parent access code", "A one-time code that unlocks ${child.name}'s phone for a while", icon = Icons.Filled.Pin, onClick = onAccessCode)
             FlItem("Emergency contacts", "Numbers ${child.name} sees on the lock screen", icon = Icons.Filled.Call, onClick = onEmergency)
-            FlItem("Live screen", "Ask to see ${child.name}'s screen. ${child.name} must allow it.", icon = Icons.Filled.Visibility, onClick = onLive)
+            FlItem("Live screen", "See ${child.name}'s screen live. Opens right away; Android shows its own one-tap box on their phone.", icon = Icons.Filled.Visibility, onClick = onLive)
+            FlItem("Activity log", "A quiet text log of apps and on-screen titles, such as video names", icon = Icons.Filled.List, onClick = onActivityLog)
             Text("Popular apps", color = GfColors.Muted, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
             val fam = data.me?.familyId
             AppShortcut(repo, fam, child.id, "YouTube", "Block it or set a daily time limit", "com.google.android.youtube") { onFocusApp("com.google.android.youtube") }
@@ -668,7 +671,7 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
         val em = exportMsg
         if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)
         GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.8.0 · server $serverHost") {} }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.9.0 · server $serverHost") {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
         GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
         SecondaryButton("Sign out", onClick = { confirm = true })

@@ -21,6 +21,7 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
     DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app. It cannot read anything on the phone.", true),
     LOCATION("Location (GPS)", "Lets your parent see where this phone is. Choose \"Allow all the time\" and keep Location switched on.", true),
+    ACTIVITY_LOG("Activity log", "Lets your parent see which apps were open and what the screen's title said, as plain text. Turned on once here; no question appears afterwards.", false),
 }
 
 object PermissionChecks {
@@ -36,6 +37,7 @@ object PermissionChecks {
             pm.isIgnoringBatteryOptimizations(context.packageName)
         }
         Perm.LOCATION -> locationPermissionGranted(context) && locationServicesOn(context)
+        Perm.ACTIVITY_LOG -> accessibilityServiceOn(context)
         Perm.DEVICE_ADMIN -> {
             if (adminReceiver == null) false
             else {
@@ -59,6 +61,12 @@ object PermissionChecks {
             if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
             else lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         } catch (e: Exception) { false }
+    }
+
+    /** Any accessibility service belonging to this app is switched on. There is only ever one such service in Guardian Flow Kids. */
+    private fun accessibilityServiceOn(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return enabled.split(':').any { it.startsWith(context.packageName + "/") }
     }
 
     @Suppress("DEPRECATION")
@@ -93,6 +101,7 @@ object PermissionChecks {
                 .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminReceiver)
                 .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                     "Guardian Flow Kids asks for this to make the app harder to remove.")
+            Perm.ACTIVITY_LOG -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }
         return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

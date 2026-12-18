@@ -327,6 +327,7 @@ class EnforcementService : Service() {
     private var locRegistered = false
     private var lastUploadMs = 0L
     private var lastUploadedAt = 0L
+    private var lastActivityLogMs = 0L
 
     @Suppress("OVERRIDE_DEPRECATION")
     private val locListener = object : LocationListener {
@@ -432,7 +433,8 @@ class EnforcementService : Service() {
             if (id.isBlank() || id in handledCommands) continue
             when (cmd) {
                 "live_view" -> {
-                    if (ScreenShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "failed") }
+                    // Already sharing (the parent reopened the Live screen page): just tell them it's live, don't ask again.
+                    if (ScreenShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "delivered") }
                     else if (!covering) {
                         handledCommands.add(id)
                         try { startActivity(Intent(this, LiveViewConsentActivity::class.java).putExtra("command_id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -512,6 +514,15 @@ class EnforcementService : Service() {
                 val sharing = p?.locationSharing == true
                 syncLocationListening(sharing)
                 val ll = lastLoc
+                // The activity log (app names and on-screen titles) is sent about every 2 minutes, text only.
+                if (now - lastActivityLogMs > 120_000L) {
+                    lastActivityLogMs = now
+                    val d0 = ChildDeps.get(applicationContext)
+                    val fam = d0.prefs.getString("family_id", ""); val ch = d0.prefs.getString("child_id", ""); val dev = d0.prefs.getString("device_id", "")
+                    if (!fam.isNullOrBlank() && !ch.isNullOrBlank() && !dev.isNullOrBlank()) {
+                        scope.launch { try { d0.repo.uploadActivityLog(fam, ch, dev, d0.prefs) } catch (e: Exception) { /* next time */ } }
+                    }
+                }
                 if (sharing && ll != null && ll.time > lastUploadedAt && now - lastUploadMs > 120_000L) {
                     lastUploadMs = now; lastUploadedAt = ll.time
                     scope.launch {

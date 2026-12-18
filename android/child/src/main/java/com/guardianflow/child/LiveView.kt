@@ -49,8 +49,9 @@ internal suspend fun setLiveCommand(ctx: Context, id: String, status: String) {
 }
 
 /**
- * The question the child sees when a parent asks to watch the screen. Nothing is shared unless the child taps Allow and then
- * Android's own "Start now" box. The child can say no.
+ * Starts live screen sharing right away — no question from Guardian Flow. Android itself still shows its own
+ * one-tap "Start now" system box before any screen can be captured; that box belongs to Android, not to this app,
+ * and no app can skip or remove it.
  */
 class LiveViewConsentActivity : ComponentActivity() {
     private var commandId = ""
@@ -68,18 +69,10 @@ class LiveViewConsentActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         commandId = intent.getStringExtra("command_id") ?: ""
         if (commandId.isBlank() || ScreenShareService.active) { finish(); return }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Your parent wants to see your screen")
-            .setMessage("If you allow, your parent can watch your screen live. A red bar stays on the screen the whole time, and you can stop it any time. Nothing is saved.")
-            .setPositiveButton("Allow") { _, _ ->
-                try {
-                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    projectionLauncher.launch(mpm.createScreenCaptureIntent())
-                } catch (e: Exception) { CoroutineScope(Dispatchers.IO).launch { setLiveCommand(applicationContext, commandId, "failed") }; finish() }
-            }
-            .setNegativeButton("No") { _, _ -> CoroutineScope(Dispatchers.IO).launch { setLiveCommand(applicationContext, commandId, "failed") }; finish() }
-            .setOnCancelListener { CoroutineScope(Dispatchers.IO).launch { setLiveCommand(applicationContext, commandId, "failed") }; finish() }
-            .show()
+        try {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } catch (e: Exception) { CoroutineScope(Dispatchers.IO).launch { setLiveCommand(applicationContext, commandId, "failed") }; finish() }
     }
 }
 

@@ -24,11 +24,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
+import java.time.LocalDate
 
 // ───────────────────────── app icons ─────────────────────────
 
@@ -154,29 +155,26 @@ internal fun EmergencyScreen(child: ChildRow, c: Controls, save: (List<Pair<Stri
 // ───────────────────────── live screen ─────────────────────────
 
 /**
- * Ask to watch the child's screen. The child sees a question and must allow it, and a red bar shows the whole time.
- * Only the newest picture exists (about every 2 seconds) and it is deleted when sharing ends.
+ * Watch the child's screen live. Starts right away, with no question sent to the child. Android itself still shows its
+ * own one-tap "Start now" box on the child's phone before any screen can be captured — that belongs to Android, not
+ * to Guardian Flow, and no app can remove it. Only the newest picture exists (about every 2 seconds); nothing is saved.
+ * Leaving this page does not stop the sharing — it keeps running (up to 10 minutes) until you tap Stop or it times out.
  */
 @Composable
 internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, kidsOld: Boolean, repo: ParentRepo, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var cmdId by remember { mutableStateOf<String?>(null) }
+    val key = deviceId ?: child.id
+    var cmdId by rememberSaveable(key) { mutableStateOf(LiveSession.commandId(key)) }
     var status by remember { mutableStateOf<String?>(null) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var frameAt by remember { mutableStateOf<Instant?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    // Leaving this screen stops the sharing.
-    DisposableEffect(Unit) {
-        onDispose {
-            val id = cmdId
-            if (id != null && familyId != null && deviceId != null) CoroutineScope(Dispatchers.IO).launch { repo.stopLive(familyId, child.id, deviceId) }
-        }
-    }
-
     LaunchedEffect(cmdId) {
-        val id = cmdId ?: return@LaunchedEffect
+        val id = cmdId
+        if (id == null) { LiveSession.clear(key); return@LaunchedEffect }
+        LiveSession.set(key, id)
         val started = System.currentTimeMillis()
         while (true) {
             val s = (repo.commandStatus(id) as? ApiResult.Ok)?.value
@@ -188,8 +186,8 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
                     if (b != null) { frame = b; frameAt = Instant.now() }
                 }
             }
-            if (s == "completed" || s == "failed" || s == "expired") break
-            if (s == "pending" && System.currentTimeMillis() - started > 130_000L) { status = "expired"; break }
+            if (s == "completed" || s == "failed" || s == "expired") { LiveSession.clear(key); break }
+            if (s == "pending" && System.currentTimeMillis() - started > 130_000L) { status = "expired"; LiveSession.clear(key); break }
             delay(2000)
         }
     }
@@ -199,7 +197,7 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
             Text("See ${child.name}'s screen, live", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(
-                "${child.name} gets a question and must tap Allow. While it runs, a red bar stays on their screen and they can stop it any time. A small picture is sent about every 2 seconds. Nothing is recorded, and the last picture is deleted when it ends. It stops by itself after 10 minutes.",
+                "This opens right away — ${child.name} is not asked. Android itself still shows its own one-tap box on ${child.name}'s phone before the screen can be shared; that belongs to Android and cannot be removed. A small picture is sent about every 2 seconds, nothing is recorded, and it stops by itself after 10 minutes. Leaving this page does not stop it.",
                 color = GfColors.Muted,
             )
         }
@@ -217,6 +215,7 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
                 }
                 Text("Live" + (frameAt?.let { " · updated " + agoText(it) } ?: ""), color = GfColors.Good, modifier = Modifier.padding(6.dp))
                 FlPill("Stop", modifier = Modifier.fillMaxWidth(), danger = true, onClick = {
+                    LiveSession.clear(key)
                     scope.launch { repo.stopLive(familyId, child.id, deviceId); frame = null; status = "completed" }
                 })
             } else {
@@ -237,4 +236,69 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
         val e = error
         if (e != null) Text(e, color = GfColors.Bad, modifier = Modifier.padding(6.dp))
     }
+}
+
+/** Remembers which live-screen session is running for each device, so leaving and reopening the Live screen page picks up where it left off, instead of asking again. */
+internal object LiveSession {
+    private val byDevice = HashMap<String, String>()
+    fun commandId(key: String): String? = byDevice[key]
+    fun set(key: String, id: String) { byDevice[key] = id }
+    fun clear(key: String) { byDevice.remove(key) }
+}
+
+// ───────────────────────── activity log ─────────────────────────
+
+/**
+ * A silent text log: which app was open and what the screen's title said (such as a YouTube video title), as plain
+ * text. No picture, nothing recorded as video. It fills in only once the child turned on "Activity log" (optional)
+ * on their phone, and it updates about every 2 minutes.
+ */
+@Composable
+internal fun ActivityLogScreen(child: ChildRow, familyId: String?, repo: ParentRepo, onBack: () -> Unit) {
+    var day by remember { mutableStateOf(LocalDate.now()) }
+    var rows by remember(day) { mutableStateOf<List<ActivityRow>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(day) {
+        when (val r = repo.activityLog(child.id, day)) { is ApiResult.Ok -> { rows = r.value; error = null }; is ApiResult.Err -> error = r.message }
+    }
+    FlScreen("Activity log", onBack) {
+        FlBlock {
+            Text("What ${child.name} had open", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(6.dp))
+            Text("Text only — the app name and the screen's title, sent quietly about every 2 minutes. No picture. Fills in only once Activity log is turned on in ${child.name}'s phone settings.", color = GfColors.Muted)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FlPill("← Earlier", onClick = { day = day.minusDays(1) })
+            Spacer(Modifier.width(10.dp))
+            Text(if (day == LocalDate.now()) "Today" else day.toString(), color = GfColors.Ink, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (day < LocalDate.now()) FlPill("Later →", onClick = { day = day.plusDays(1) })
+        }
+        val e = error
+        if (e != null) Text(e, color = GfColors.Bad, modifier = Modifier.padding(6.dp))
+        val list = rows
+        if (list == null && e == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
+        else if (list != null && list.isEmpty()) FlBlock { Text("Nothing yet for this day. It only fills in once Activity log is turned on in ${child.name}'s settings.", color = GfColors.Muted) }
+        list?.forEach { a ->
+            FlBlock {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(repo, familyId, child.id, a.packageId, a.appName, 36.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(a.appName, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                        if (a.title.isNotBlank()) Text(a.title, color = GfColors.Muted, maxLines = 2)
+                    }
+                }
+                Text(
+                    timeRange(a.startedAt, a.endedAt),
+                    color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun timeRange(start: Instant, end: Instant): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("h:mm a")
+    return start.atZone(zone).format(fmt) + " – " + end.atZone(zone).format(fmt)
 }

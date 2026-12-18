@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="activity_log_description">Lets your parent see which apps were open and what the on-screen title said, as plain text. No picture is ever taken, and password fields are never read.</string>
+</resources>
