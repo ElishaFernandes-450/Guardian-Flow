@@ -94,6 +94,7 @@ fun ChildApp(
     adminReceiver: ComponentName,
     resumeTick: Int,
     requestNotifications: () -> Unit,
+    requestLocation: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = deps.prefs
@@ -161,7 +162,7 @@ fun ChildApp(
             )
             Stage.Permissions -> PermissionsScreen(
                 adminReceiver = adminReceiver, resumeTick = resumeTick,
-                requestNotifications = requestNotifications, onDone = { stage = Stage.Home },
+                requestNotifications = requestNotifications, requestLocation = requestLocation, onDone = { stage = Stage.Home },
             )
             Stage.Home -> HomeScreen(
                 prefs = prefs, adminReceiver = adminReceiver, resumeTick = resumeTick,
@@ -223,14 +224,21 @@ private fun JoinScreen(deps: ChildDeps.Deps, notice: String?, onRedeemed: (Redee
             InfoRow(Icons.Filled.Phone, "Scan the picture", "The quickest way. Point the camera at your parent's screen.")
             Spacer(Modifier.height(14.dp))
             PrimaryButton(if (busy) "Please wait…" else "Scan QR picture", enabled = !busy && deps.repo.isConfigured, onClick = {
-                val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-                GmsBarcodeScanning.getClient(context, options).startScan()
-                    .addOnSuccessListener { barcode ->
-                        val found = PairingRules.codeFromScan(barcode.rawValue)
-                        if (found != null) submit(found)
-                        else error = "That picture is not a Guardian Flow Kids code. Ask your parent to show the one in the Guardian Flow Parents app."
-                    }
-                    .addOnFailureListener { error = "The scanner could not open. You can type the code below instead." }
+                // Some tablets (no rear camera, or the scanner's one-time download not finished yet) throw
+                // straight away instead of failing through addOnFailureListener below — without this try/catch
+                // that would crash the app instead of just falling back to the typed code.
+                try {
+                    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+                    GmsBarcodeScanning.getClient(context, options).startScan()
+                        .addOnSuccessListener { barcode ->
+                            val found = PairingRules.codeFromScan(barcode.rawValue)
+                            if (found != null) submit(found)
+                            else error = "That picture is not a Guardian Flow Kids code. Ask your parent to show the one in the Guardian Flow Parents app."
+                        }
+                        .addOnFailureListener { error = "The scanner could not open. You can type the code below instead." }
+                } catch (e: Exception) {
+                    error = "This tablet can't open the scanner (it may have no camera, or need an internet connection the first time). Type the code below instead."
+                }
             })
         }
         GfCard {

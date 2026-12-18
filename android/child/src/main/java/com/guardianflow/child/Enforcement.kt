@@ -633,14 +633,22 @@ class BootReceiver : BroadcastReceiver() {
  * Only Device Owner mode can truly block uninstall.
  */
 object SettingsGuard {
-    private val words = listOf("InstalledAppDetails", "AppInfo", "ApplicationsDetails", "AppDetails", "DeviceAdmin", "Uninstall", "ManageApplications", "AppDashboard", "AllApps", "ApplicationManager")
+    private val words = listOf(
+        "InstalledAppDetails", "AppInfo", "ApplicationsDetails", "AppDetails", "DeviceAdmin", "Uninstall", "Deactivate",
+        "ManageApplications", "AppDashboard", "AllApps", "ApplicationManager", "ApplicationsSettings", "AppManagement",
+        "ActiveAdmin", "AdminAdd",
+    )
     private val installers = listOf("packageinstaller", "permissioncontroller")
 
     fun isProtectedPage(pkg: String, cls: String?): Boolean {
+        // The installer/permission apps have no real reason to be in the foreground on their own on a child's
+        // phone; Guardian Flow's own setup flow already opens settings_ok_until before it sends the child there.
+        // So the whole app counts as protected here, not just class names that happen to contain "Uninstall" —
+        // different phones name that confirm screen differently, and matching only some of them was the gap.
+        if (installers.any { pkg.contains(it, true) }) return true
         val c = cls ?: return false
-        val settingsLike = pkg.contains("settings", true) || pkg.contains("appmanager", true) || pkg.contains("securitycenter", true) || pkg.contains("miui", true) || installers.any { pkg.contains(it, true) }
+        val settingsLike = pkg.contains("settings", true) || pkg.contains("appmanager", true) || pkg.contains("securitycenter", true) || pkg.contains("miui", true)
         if (!settingsLike) return false
-        if (pkg.contains("permissioncontroller", true)) return c.contains("Uninstall", true)
         return words.any { c.contains(it, true) }
     }
 

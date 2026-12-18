@@ -25,6 +25,18 @@ class ActivityLogService : AccessibilityService() {
         val e = event ?: return
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
+
+        // Closes the uninstall / "deactivate device admin" page the instant it opens, before anything can be
+        // tapped on it. This runs the moment the page appears, not on the every-couple-of-seconds check in
+        // Enforcement.kt (which stays on as a backup for phones where Activity log is off) — that gap in timing
+        // is exactly what let a fast tap slip through before.
+        if (SettingsGuard.isProtectedPage(pkg, e.className?.toString())) {
+            val okUntil = try { ChildDeps.get(this).prefs.getLong("settings_ok_until", 0L) } catch (ex: Exception) { 0L }
+            if (System.currentTimeMillis() > okUntil) {
+                try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+            }
+        }
+
         if (pkg in skip || pkg.contains("settings", true) || pkg.contains("permissioncontroller", true)) { closeCurrent(); return }
         val src = e.source
         if (src?.isPassword == true) { src.recycle(); return }

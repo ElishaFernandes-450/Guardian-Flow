@@ -201,6 +201,17 @@ internal fun ApproveScreen(repo: ParentRepo, device: DeviceRow, childName: Strin
     var success by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    // Once approved, watch by itself for the child to finish tapping "Link this phone", then go straight back
+    // to the dashboard — no need to tap "Back to my family" and refresh it by hand.
+    LaunchedEffect(success) {
+        if (!success) return@LaunchedEffect
+        repeat(90) {
+            delay(2000)
+            val d = repo.devices()
+            if (d is ApiResult.Ok && d.value.any { it.id == device.id && !it.isPending }) { onDone(); return@LaunchedEffect }
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),

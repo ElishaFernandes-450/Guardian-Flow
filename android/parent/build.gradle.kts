@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.10.0"
+        versionName = "0.11.0"
         // Public values (the anon key is protected by the database's row-level security). Never a secret key.
         fun cfg(name: String): String =
             ((project.findProperty(name) as String?) ?: System.getenv(name) ?: "").replace("\"", "").replace("\\", "").trim()
@@ -50,4 +50,5 @@ dependencies {
     implementation(project(":core"))
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 }

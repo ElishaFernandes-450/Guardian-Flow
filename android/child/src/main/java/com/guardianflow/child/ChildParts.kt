@@ -1,11 +1,14 @@
 package com.guardianflow.child
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -171,6 +174,7 @@ internal fun PermissionsScreen(
     adminReceiver: ComponentName,
     resumeTick: Int,
     requestNotifications: () -> Unit,
+    requestLocation: () -> Unit,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -223,13 +227,44 @@ internal fun PermissionsScreen(
                 if (!on) {
                     Spacer(Modifier.height(12.dp))
                     SecondaryButton("Turn on", onClick = {
-                        if (p == Perm.NOTIFICATIONS) {
-                            requestNotifications()
-                        } else {
-                            try {
-                                SettingsGuard.allowBriefly(context); context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show()
+                        val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        when {
+                            p == Perm.NOTIFICATIONS -> requestNotifications()
+                            // Shows Android's own pop-up, like Notifications does, instead of only opening Settings.
+                            // "Allow all the time" still has to be finished in Settings afterwards — Android itself
+                            // requires that extra step for background location on every app, not just this one.
+                            p == Perm.LOCATION && !fineLocationGranted -> { SettingsGuard.allowBriefly(context); requestLocation() }
+                            p == Perm.DEVICE_ADMIN -> {
+                                SettingsGuard.allowBriefly(context)
+                                // The direct page, tried first: it is the one that reliably opens straight to
+                                // Device admin apps on real phones. Falls back to Android's own "activate this
+                                // admin" flow if a phone does not have that exact settings screen.
+                                val direct = Intent().setClassName("com.android.settings", "com.android.settings.DeviceAdminSettings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                try { context.startActivity(direct) }
+                                catch (e: Exception) {
+                                    try { context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver)) }
+                                    catch (e2: ActivityNotFoundException) { Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show() }
+                                }
+                            }
+                            p == Perm.ACTIVITY_LOG -> {
+                                SettingsGuard.allowBriefly(context)
+                                // Tries to jump straight to Guardian Flow's own switch in the Accessibility list.
+                                // This only works on some phones (it depends on the Settings app Android ships
+                                // with), so it falls back to the plain Accessibility list either way.
+                                val svc = ComponentName(context, ActivityLogService::class.java).flattenToString()
+                                val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, svc)
+                                try { context.startActivity(direct) }
+                                catch (e: Exception) {
+                                    try { context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver)) }
+                                    catch (e2: ActivityNotFoundException) { Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show() }
+                                }
+                            }
+                            else -> {
+                                try {
+                                    SettingsGuard.allowBriefly(context); context.startActivity(PermissionChecks.settingsIntent(context, p, adminReceiver))
+                                } catch (e: ActivityNotFoundException) {
+                                    Toast.makeText(context, "This phone has no page for that. Open Settings and search for it.", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     })

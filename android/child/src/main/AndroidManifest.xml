@@ -18,6 +18,11 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- The QR scanner must not stop this app from installing or running on a tablet with no camera (or no
+         autofocus) — it just falls back to typing the code by hand on those. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
