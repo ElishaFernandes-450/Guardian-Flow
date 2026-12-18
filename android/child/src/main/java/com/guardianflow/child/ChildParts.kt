@@ -184,6 +184,21 @@ internal fun PermissionsScreen(
     ) {
         Spacer(Modifier.height(6.dp))
         ScreenTitle("Let's switch on a few things", "Each one opens an Android settings page. Turn it on, then come back here.")
+        val next = Perm.values().firstOrNull { it.required && state[it] != true }
+        val doneCount = Perm.values().count { it.required && state[it] == true }
+        val totalReq = Perm.values().count { it.required }
+        GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
+            Text(if (next == null) "All required settings are on." else "Step ${doneCount + 1} of $totalReq: ${next.title}", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (next == null) "You are done. Keep them on, because the controls stop working if any is switched off."
+                else next.why + " Tap Turn on below, switch it on, then come back here.",
+                style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Keep these OFF in your phone's settings:", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Battery saver or \"Restricted\" battery for Guardian Flow Kids, and \"Pause app activity if unused\" (or \"Remove permissions if app is unused\"). If they are on, Android can switch the controls off.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
         if (requiredLeft > 0) {
             GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
                 Text("Android says \"restricted\" or \"denied\"?", fontWeight = FontWeight.Bold, color = GfColors.Navy)
@@ -282,3 +297,33 @@ internal fun PermissionsScreen(
     }
 }
 
+
+
+/** Shown once, before the phone is linked, so the child (or parent) knows what is coming and what to switch on. */
+@Composable
+internal fun SetupGuideScreen(onDone: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Spacer(Modifier.height(6.dp))
+        ScreenTitle("Before we start", "Here is everything this phone will need. We will walk you through each step.")
+        GfCard {
+            Text("1. Link this phone", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Type the code from your parent's Guardian Flow Parents app. Your parent must approve this phone.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
+        GfCard {
+            Text("2. Turn these ON", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Notifications\nUsage access\nDisplay over other apps\nLocation: Allow all the time, with Location (GPS) on\nBattery: Unrestricted\nDevice administrator", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
+        GfCard {
+            Text("3. Keep these OFF", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Battery saver for Guardian Flow Kids\nPause app activity if unused (Remove permissions if app is unused)\nAnything that closes background apps", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
+        GfCard {
+            Text("4. Good to know", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+            Text("Guardian Flow Kids only uses what is listed here. It does not read messages, photos or passwords. If a setting is switched off later, your parent is told and the controls stop working.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
+        }
+        PrimaryButton("Start", onClick = onDone)
+    }
+}

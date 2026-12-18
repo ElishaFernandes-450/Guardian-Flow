@@ -86,7 +86,7 @@ import java.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Stage { Welcome, Join, Waiting, Consent, Permissions, Home }
+private enum class Stage { Welcome, Guide, Join, Waiting, Consent, Permissions, Home }
 
 @Composable
 fun ChildApp(
@@ -102,6 +102,7 @@ fun ChildApp(
 
     fun startStage(): Stage = when {
         !prefs.getBoolean("welcomed", false) -> Stage.Welcome
+        !prefs.getBoolean("guide_seen", false) && !prefs.getBoolean("linked", false) && prefs.getString("pending_device", null) == null -> Stage.Guide
         prefs.getBoolean("linked", false) && deps.client.hasSession -> Stage.Home
         prefs.getString("pending_device", null) != null && deps.client.hasSession -> Stage.Waiting
         else -> Stage.Join
@@ -139,8 +140,9 @@ fun ChildApp(
         when (stage) {
             Stage.Welcome -> WelcomeScreen(onDone = {
                 prefs.edit().putBoolean("welcomed", true).apply()
-                stage = Stage.Join
+                stage = if (prefs.getBoolean("guide_seen", false)) Stage.Join else Stage.Guide
             })
+            Stage.Guide -> SetupGuideScreen(onDone = { prefs.edit().putBoolean("guide_seen", true).apply(); stage = Stage.Join })
             Stage.Join -> JoinScreen(deps, notice, onRedeemed = { r ->
                 prefs.edit().remove("notice").putString("pending_device", r.deviceId).putString("pending_pin", r.pin)
                     .putLong("pending_exp", r.expiresAtMs).putString("pending_child", r.childName).putString("pending_family", r.familyName).apply()

@@ -65,6 +65,7 @@ internal sealed class Screen {
     object NotConnected : Screen()
     object Auth : Screen()
     object FamilySetup : Screen()
+    object Setup : Screen()
     object Home : Screen()
     data class AddPhone(val child: ChildRow?) : Screen()
     data class Approve(val device: DeviceRow, val childName: String) : Screen()
@@ -149,6 +150,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
             !prefs.getBoolean("welcomed", false) -> Screen.Welcome
             !repo.client.isConfigured -> Screen.NotConnected
             !repo.client.hasSession -> Screen.Auth
+            parentSetupNeeded(ctx, prefs) -> Screen.Setup
             else -> {
                 when (val m = repo.me()) {
                     is ApiResult.Ok -> {
@@ -175,6 +177,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                 Screen.Welcome -> WelcomeScreen { prefs.edit().putBoolean("welcomed", true).apply(); scope.launch { route() } }
                 Screen.NotConnected -> NotConnectedScreen()
                 Screen.Auth -> AuthScreen(repo) { scope.launch { route() } }
+                Screen.Setup -> SetupWizard(onDone = { prefs.edit().putBoolean("parent_setup_done", true).apply(); scope.launch { route() } })
                 Screen.FamilySetup -> FamilySetupScreen(repo, onDone = { scope.launch { route() } })
                 Screen.Home -> HomeScreen(
                     data = data, repo = repo, serverHost = serverHost,

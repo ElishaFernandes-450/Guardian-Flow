@@ -282,7 +282,7 @@ private fun SessionsScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: ()
 }
 
 @Composable
-private fun PinField(value: String, label: String, onChange: (String) -> Unit) {
+internal fun PinField(value: String, label: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value, onValueChange = { onChange(it.filter { c -> c.isDigit() }.take(PinRules.MAX_LENGTH)) }, singleLine = true, label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
