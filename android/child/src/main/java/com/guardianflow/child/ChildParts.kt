@@ -162,7 +162,7 @@ private fun permIcon(p: Perm): ImageVector = when (p) {
     Perm.BATTERY -> Icons.Filled.Build
     Perm.DEVICE_ADMIN -> Icons.Filled.Lock
     Perm.LOCATION -> Icons.Filled.LocationOn
-    Perm.ACTIVITY_LOG -> Icons.Filled.List
+    Perm.ACTIVITY_LOG -> Icons.Filled.History
 }
 
 @Composable

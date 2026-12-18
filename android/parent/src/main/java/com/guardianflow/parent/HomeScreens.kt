@@ -597,7 +597,7 @@ private fun ControlsTab(
             FlItem("Parent access code", "A one-time code that unlocks ${child.name}'s phone for a while", icon = Icons.Filled.Pin, onClick = onAccessCode)
             FlItem("Emergency contacts", "Numbers ${child.name} sees on the lock screen", icon = Icons.Filled.Call, onClick = onEmergency)
             FlItem("Live screen", "See ${child.name}'s screen live. Opens right away; Android shows its own one-tap box on their phone.", icon = Icons.Filled.Visibility, onClick = onLive)
-            FlItem("Activity log", "A quiet text log of apps and on-screen titles, such as video names", icon = Icons.Filled.List, onClick = onActivityLog)
+            FlItem("Activity log", "A quiet text log of apps and on-screen titles, such as video names", icon = Icons.Filled.History, onClick = onActivityLog)
             Text("Popular apps", color = GfColors.Muted, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
             val fam = data.me?.familyId
             AppShortcut(repo, fam, child.id, "YouTube", "Block it or set a daily time limit", "com.google.android.youtube") { onFocusApp("com.google.android.youtube") }
