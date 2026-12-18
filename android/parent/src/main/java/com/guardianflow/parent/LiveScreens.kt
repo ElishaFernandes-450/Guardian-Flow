@@ -108,7 +108,7 @@ internal fun EmergencyScreen(child: ChildRow, c: Controls, save: (List<Pair<Stri
         FlBlock {
             Text("Numbers ${child.name} sees under EMERGENCY on the lock screen.", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
-            Text("The phone's emergency number (112) is always shown too. ${child.name} taps a number to open the dialer, then taps call. Add up to 5 numbers, such as you and another trusted adult.", color = GfColors.Muted)
+            Text("Only the numbers you add here are shown — no general emergency-services number, so a young child can't tap it by mistake. ${child.name} taps a number to open the dialer, then taps call. Add up to 5 numbers, such as you and another trusted adult.", color = GfColors.Muted)
         }
         c.emergency.forEachIndexed { i, (name, number) ->
             FlBlock {
@@ -197,7 +197,7 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
             Text("See ${child.name}'s screen, live", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(
-                "This opens right away — ${child.name} is not asked. Android itself still shows its own one-tap box on ${child.name}'s phone before the screen can be shared; that belongs to Android and cannot be removed. A small picture is sent about every 2 seconds, nothing is recorded, and it stops by itself after 10 minutes. Leaving this page does not stop it.",
+                "This opens right away — ${child.name} is not asked. If Activity log is turned on and the phone is new enough, there's no Android box at all. Otherwise Android shows its own one-tap box on ${child.name}'s phone before the screen can be shared; that belongs to Android and cannot be removed either way. A red bar on their screen always shows while this is on, so it's never hidden from them. A small picture is sent every second or two, nothing is recorded, and it stops by itself after 10 minutes. Leaving this page does not stop it.",
                 color = GfColors.Muted,
             )
         }

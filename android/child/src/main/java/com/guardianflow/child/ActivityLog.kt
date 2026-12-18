@@ -47,8 +47,14 @@ class ActivityLogService : AccessibilityService() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (ex: Exception) { pkg }
 
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onInterrupt() { closeCurrent() }
-    override fun onDestroy() { closeCurrent(); super.onDestroy() }
+    override fun onDestroy() { closeCurrent(); instance = null; super.onDestroy() }
+
+    companion object {
+        /** Set while this service is turned on, so live screen can use it instead of asking Android to share the screen. */
+        @Volatile var instance: ActivityLogService? = null
+    }
 }
 
 /** Holds finished entries on this phone until the next sync, about every 2 minutes, then clears what was sent. */

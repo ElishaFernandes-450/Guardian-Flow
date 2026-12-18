@@ -248,12 +248,11 @@ class LockOverlay(private val ctx: Context) {
                 ask.setOnClickListener { onAsk(); ask.text = "ASKED. YOUR PARENT CAN SEE IT."; ask.isEnabled = false }
                 bottom.addView(ask)
             }
-            // Emergency: shows the numbers the parent added, plus the emergency number.
+            // Emergency: shows only the numbers the parent added (no generic emergency-services number — a young child could tap it by mistake).
             val emergencyList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
             fun callRow(name: String, number: String) = link("Call $name") {
                 try { ctx.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) {}
             }
-            emergencyList.addView(callRow("emergency services (112)", "112"))
             contacts.forEach { (name, number) -> emergencyList.addView(callRow(name.ifBlank { number } + " " + number, number)) }
             if (contacts.isEmpty()) emergencyList.addView(label("Your parent has not added numbers yet.", 13f, dim))
             val emergency = link("Emergency") {}
@@ -434,14 +433,24 @@ class EnforcementService : Service() {
             when (cmd) {
                 "live_view" -> {
                     // Already sharing (the parent reopened the Live screen page): just tell them it's live, don't ask again.
-                    if (ScreenShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "delivered") }
+                    if (ScreenShareService.active || ScreenshotShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "delivered") }
                     else if (!covering) {
                         handledCommands.add(id)
-                        try { startActivity(Intent(this, LiveViewConsentActivity::class.java).putExtra("command_id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
+                        if (ScreenshotShare.available()) {
+                            // No Android system box this way: it uses the Activity log permission the child already turned on.
+                            try { ContextCompat.startForegroundService(this, Intent(this, ScreenshotShareService::class.java).putExtra("command_id", id)) }
+                            catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
+                        } else {
+                            try { startActivity(Intent(this, LiveViewConsentActivity::class.java).putExtra("command_id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
+                        }
                     }
                 }
-                "live_view_stop" -> { handledCommands.add(id); ScreenShareService.requestStop(); setLiveCommand(applicationContext, id, "completed") }
+                "live_view_stop" -> {
+                    handledCommands.add(id)
+                    ScreenShareService.requestStop(); ScreenshotShareService.requestStop()
+                    setLiveCommand(applicationContext, id, "completed")
+                }
             }
         }
     }
