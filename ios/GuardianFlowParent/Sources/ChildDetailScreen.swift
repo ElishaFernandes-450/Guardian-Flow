@@ -1,0 +1,150 @@
+import SwiftUI
+import GFCore
+
+/// One child's controls and phones. A starting slice of Android's ControlScreens.kt — the parts
+/// a parent changes most often (lock now, bonus time, daily limit, location sharing) plus
+/// managing their linked phones. Not ported yet: weekly schedules, downtime/school hours, web
+/// filter, per-app rules, usage charts, activity log, live screen.
+struct ChildDetailScreen: View {
+    let client: SupabaseClient
+    let child: ChildRow
+    private var family: ParentFamily { ParentFamily(client: client) }
+
+    @State private var controls: ChildControls?
+    @State private var devices: [DeviceRow] = []
+    @State private var dailyLimitText: String = ""
+    @State private var locationSharing = false
+    @State private var error: String?
+    @State private var busy = false
+    @State private var addingPhone = false
+
+    var body: some View {
+        List {
+            Section("Right now") {
+                Toggle("Locked", isOn: Binding(
+                    get: { controls?.isLocked ?? false },
+                    set: { setLocked($0) }
+                ))
+                .disabled(busy)
+
+                if let controls, controls.isBonusActive() {
+                    Text("Bonus time is active.").foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Button("+15 min bonus") { setBonus(minutes: 15) }
+                    Spacer()
+                    Button("+30 min bonus") { setBonus(minutes: 30) }
+                    Spacer()
+                    Button("End bonus") { setBonus(minutes: nil) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(busy)
+            }
+
+            Section("Daily limit") {
+                HStack {
+                    TextField("Minutes (blank = no limit)", text: $dailyLimitText)
+                        .keyboardType(.numberPad)
+                    Button("Save") { saveDailyLimit() }
+                        .disabled(busy)
+                }
+            }
+
+            Section("Location") {
+                Toggle("Share \(child.name)'s location", isOn: $locationSharing)
+                    .disabled(busy)
+                    .onChange(of: locationSharing) { _, newValue in setLocationSharing(newValue) }
+            }
+
+            Section("Phones") {
+                if devices.isEmpty {
+                    Text("No phones linked yet.").foregroundStyle(.secondary)
+                }
+                ForEach(devices.filter { $0.childId == child.id }) { device in
+                    VStack(alignment: .leading) {
+                        Text(device.name)
+                        Text(device.isActive ? "Active" : device.isPending ? "Waiting for approval" : device.status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Button("Add a phone") { addingPhone = true }
+            }
+
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle(child.name)
+        .task { await load() }
+        .sheet(isPresented: $addingPhone, onDismiss: { Task { await load() } }) {
+            NavigationStack {
+                AddPhoneScreen(client: client, child: child)
+            }
+        }
+    }
+
+    private func load() async {
+        async let controlsResult = family.controls(childId: child.id)
+        async let devicesResult = family.devices()
+        switch await controlsResult {
+        case .ok(let value): controls = value
+        case .err(_, let message, _): error = message
+        }
+        switch await devicesResult {
+        case .ok(let rows): devices = rows
+        case .err(_, let message, _): error = message
+        }
+        dailyLimitText = child.dailyLimitMinutes.map(String.init) ?? ""
+        locationSharing = child.locationSharing
+    }
+
+    private func setLocked(_ on: Bool) {
+        busy = true
+        Task {
+            let result = await family.setLocked(childId: child.id, on: on)
+            busy = false
+            switch result {
+            case .ok: await load()
+            case .err(_, let message, _): error = message
+            }
+        }
+    }
+
+    private func setBonus(minutes: Int?) {
+        busy = true
+        Task {
+            let result = await family.setBonus(childId: child.id, minutes: minutes)
+            busy = false
+            switch result {
+            case .ok: await load()
+            case .err(_, let message, _): error = message
+            }
+        }
+    }
+
+    private func saveDailyLimit() {
+        let trimmed = dailyLimitText.trimmingCharacters(in: .whitespaces)
+        let minutes = trimmed.isEmpty ? nil : Int(trimmed)
+        if !trimmed.isEmpty && minutes == nil {
+            error = "Enter a whole number of minutes, or leave it blank."
+            return
+        }
+        busy = true
+        Task {
+            let result = await family.setDailyLimit(childId: child.id, minutes: minutes)
+            busy = false
+            if case .err(_, let message, _) = result { error = message }
+        }
+    }
+
+    private func setLocationSharing(_ on: Bool) {
+        busy = true
+        Task {
+            let result = await family.setLocationSharing(childId: child.id, on: on)
+            busy = false
+            if case .err(_, let message, _) = result { error = message }
+        }
+    }
+}

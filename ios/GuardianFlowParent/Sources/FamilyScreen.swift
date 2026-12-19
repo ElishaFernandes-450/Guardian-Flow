@@ -16,7 +16,6 @@ struct FamilyScreen: View {
     @State private var creatingFamily = false
     @State private var newChildName = ""
     @State private var addingChild = false
-    @State private var addPhoneFor: ChildRow?
 
     var body: some View {
         List {
@@ -35,19 +34,14 @@ struct FamilyScreen: View {
                         Text("No children added yet.").foregroundStyle(.secondary)
                     }
                     ForEach(children) { child in
-                        Button {
-                            addPhoneFor = child
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(child.name)
-                                    Text("Tap to add a phone").font(.footnote).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        NavigationLink(value: child) {
+                            VStack(alignment: .leading) {
+                                Text(child.name)
+                                Text(child.dailyLimitMinutes.map { "\($0) min a day" } ?? "No daily limit set")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 Section("Add a child") {
@@ -71,10 +65,8 @@ struct FamilyScreen: View {
         }
         .navigationTitle("Guardian Flow")
         .task { await load() }
-        .sheet(item: $addPhoneFor) { child in
-            NavigationStack {
-                AddPhoneScreen(client: client, child: child)
-            }
+        .navigationDestination(for: ChildRow.self) { child in
+            ChildDetailScreen(client: client, child: child)
         }
     }
 
@@ -122,7 +114,7 @@ struct FamilyScreen: View {
 /// Generates a pairing code for one child, shows it (and its countdown), waits for the child's
 /// phone to redeem it, then lets the parent type the PIN the child's screen shows to finish
 /// approving it. Mirrors Android's AddPhone.kt flow.
-private struct AddPhoneScreen: View {
+struct AddPhoneScreen: View {
     let client: SupabaseClient
     let child: ChildRow
     @Environment(\.dismiss) private var dismiss

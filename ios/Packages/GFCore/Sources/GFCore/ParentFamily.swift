@@ -10,7 +10,7 @@ public struct Me: Equatable {
 }
 
 /// Mirrors Android's `ChildRow`.
-public struct ChildRow: Equatable, Identifiable {
+public struct ChildRow: Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String
     public let dailyLimitMinutes: Int?
@@ -53,7 +53,7 @@ public struct Approval: Equatable {
 /// see ios/README.md. The database's own row-level-security rules decide what is actually
 /// allowed, same as every other call in this app.
 public actor ParentFamily {
-    private let client: SupabaseClient
+    let client: SupabaseClient
     public init(client: SupabaseClient) { self.client = client }
 
     public func me() async -> ApiResult<Me> {
@@ -167,7 +167,7 @@ public actor ParentFamily {
 
 private enum DecodeError: Error { case malformed }
 
-private func parseIso8601GF(_ s: String) -> Date? {
+func parseIso8601GF(_ s: String) -> Date? {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let d = f.date(from: s) { return d }
