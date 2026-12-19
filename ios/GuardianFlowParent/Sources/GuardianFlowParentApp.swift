@@ -37,40 +37,17 @@ struct RootScreen: View {
     }
 }
 
-/// First real screen of the iPhone Parent app once signed in. This is a starting skeleton, not
-/// the finished app: adding a child's phone and every control screen still need to be built —
-/// the same ones already shipped on Android (AddPhone.kt, ControlScreens.kt, FamilyScreens.kt,
-/// HomeScreens.kt, LiveScreens.kt, SecurityScreens.kt).
+/// First real screen of the iPhone Parent app once signed in: the family's children, adding a
+/// child, and adding/approving a child's phone (see FamilyScreen.swift). Everything else — the
+/// actual control screens (limits, schedules, location, live screen, lock) — is not built yet,
+/// the same ones already shipped on Android (ControlScreens.kt, HomeScreens.kt, LiveScreens.kt,
+/// SecurityScreens.kt).
 struct HomeScreen: View {
     let client: SupabaseClient
-    @State private var signingOut = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                Image(systemName: "shield.checkerboard")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-                Text("Guardian Flow")
-                    .font(.title2.bold())
-                Text("You're signed in.")
-                    .foregroundStyle(.secondary)
-                Text("Adding a child's phone and the control screens are not built yet.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-                Button("Sign out", role: .destructive) {
-                    signingOut = true
-                    Task {
-                        _ = await client.signOut()
-                        signingOut = false
-                    }
-                }
-                .disabled(signingOut)
-            }
-            .padding()
-            .navigationTitle("Guardian Flow")
+            FamilyScreen(client: client)
         }
     }
 }
