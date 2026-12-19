@@ -226,9 +226,10 @@ class LockOverlay(private val ctx: Context) {
             )
             val bottom = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
 
-            // Parent access: type the 6-digit code the parent made.
+            // Parent access: type the 6-digit code the parent made, or the "forgot your password" code.
             if (reason != Reason.LOCATION_OFF && onCode != null) {
                 val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+                box.addView(label("Locked out of your Guardian Flow account? Open the authenticator app you set up for \"Phone unlock backup code\" in Settings \u2192 Security \u2014 it shows a new code every 15 minutes.", 12f, dim))
                 val input = EditText(ctx).apply {
                     hint = "6-digit parent code"; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(InputFilter.LengthFilter(6))
                     setTextColor(light); setHintTextColor(dim); gravity = Gravity.CENTER
@@ -494,16 +495,48 @@ class EnforcementService : Service() {
                 when (val r = ChildDeps.get(applicationContext).repo.redeemAccessCode(code)) {
                     is ApiResult.Ok -> {
                         val o = r.value as? JSONObject
-                        if (o?.optBoolean("ok", false) == true) { forceFetch = true; if (forSettings) ChildDeps.get(applicationContext).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 10 * 60_000L).apply(); "Unlocked for " + o.optInt("minutes") + " minutes." }
-                        else if (o?.optString("error") == "too_many_attempts") "Too many tries. Please wait 10 minutes."
-                        else "That code is not right. Check it with your parent."
+                        when {
+                            o?.optBoolean("ok", false) == true -> {
+                                forceFetch = true
+                                if (forSettings) ChildDeps.get(applicationContext).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 10 * 60_000L).apply()
+                                "Unlocked for " + o.optInt("minutes") + " minutes."
+                            }
+                            o?.optString("error") == "too_many_attempts" -> "Too many tries. Please wait 10 minutes."
+                            // Not a parent access code — it may be the "forgot your password" recovery code instead.
+                            else -> tryRecovery(code, forSettings)
+                        }
                     }
-                    is ApiResult.Err -> r.message
+                    is ApiResult.Err -> tryRecovery(code, forSettings)
                 }
             } catch (e: Exception) { "Could not check the code. Check the internet." }
             done(msg)
         }
     }
+
+    /**
+     * Falls back to the family's rotating "forgot your password" recovery code — the one a parent reads off
+     * their own authenticator app when they can't sign in to the Parents app at all. Right code: unlocks the
+     * phone now and lifts today's limit. The server itself limits wrong tries (5, then a 15-minute lockout) —
+     * nothing here trusts the phone to enforce that.
+     */
+    private suspend fun tryRecovery(code: String, forSettings: Boolean): String = try {
+        when (val r = ChildDeps.get(applicationContext).repo.recoveryUnlock(code)) {
+            is ApiResult.Ok -> {
+                val o = r.value as? JSONObject
+                when {
+                    o?.optBoolean("ok", false) == true -> {
+                        forceFetch = true
+                        if (forSettings) ChildDeps.get(applicationContext).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 10 * 60_000L).apply()
+                        "Unlocked. Today's limit is lifted too."
+                    }
+                    o?.optString("reason") == "not_set_up" -> "Your parent hasn't set up a phone unlock code yet."
+                    o?.optString("reason") == "locked_out" -> "Too many tries. Please wait 15 minutes."
+                    else -> "That code is not right. Check it with your parent."
+                }
+            }
+            is ApiResult.Err -> "That code is not right. Check it with your parent."
+        }
+    } catch (e: Exception) { "Could not check the code. Check the internet." }
 
     /** Settings screens stay open so a child can switch Location back on. */
     private val settingsPackages = setOf("com.android.settings", "com.samsung.android.app.settings", "com.google.android.permissioncontroller", "com.android.permissioncontroller")
@@ -647,6 +680,17 @@ suspend fun ChildRepo.uploadLocation(familyId: String, childId: String, deviceId
 /** Checks a parent access code on the server. Only 5 wrong tries are allowed every 10 minutes. */
 suspend fun ChildRepo.redeemAccessCode(code: String): ApiResult<Any?> =
     client.rpc("redeem_access_code", JSONObject().put("p_code", code))
+
+/**
+ * Checks the family's "forgot your password" recovery code — the rotating 6-digit code a parent reads off
+ * their own authenticator app (the one they set up for Two-step login's cousin, Phone unlock backup code) when
+ * they can't sign in to the Parents app at all. Always asks for today's limit to be lifted too on success, so
+ * one correct code both unlocks the phone and frees up the rest of the day — nothing further to type on this
+ * cramped lock-screen keyboard. The server checks the code and the 5-tries-then-15-minutes lockout; this phone
+ * never sees or computes the code itself.
+ */
+suspend fun ChildRepo.recoveryUnlock(code: String): ApiResult<Any?> =
+    client.rpc("family_recovery_unlock", JSONObject().put("code", code).put("new_today_limit_minutes", 1440))
 
 /** Tells the parent the child would like more time. The server allows one request every 5 minutes. */
 suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =

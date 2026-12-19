@@ -262,7 +262,7 @@ internal fun HomeScreen(
                     Box(Modifier.weight(1f)) { SettingsTab(data, repo, serverHost, onRefresh = { refreshNow() }, onSignedOut = onSignedOut, onSecurity = { sub = Sub.Security }, onFamily = { sub = Sub.Family }) }
                 }
             } else if (s == Sub.Security) {
-                SecurityScreen(repo, onSignedOut = onSignedOut, onBack = { sub = null })
+                SecurityScreen(repo, data.me?.familyId, onSignedOut = onSignedOut, onBack = { sub = null })
             } else if (s == Sub.Family) {
                 FamilyScreen(repo, me?.role, onBack = { sub = null })
             } else if (s == Sub.AccessCode && child != null) {

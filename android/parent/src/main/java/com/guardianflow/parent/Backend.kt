@@ -25,6 +25,9 @@ object FamilyZone {
     }
 }
 
+data class RecoveryStatus(val enrolled: Boolean, val createdAt: String?)
+data class RecoveryEnrollment(val secret: String, val otpauthUrl: String, val periodSec: Int)
+
 data class Me(val email: String?, val verified: Boolean, val familyId: String?, val familyName: String?, val role: String?)
 data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int?, val locationSharing: Boolean = false)
 data class DeviceRow(
@@ -212,6 +215,24 @@ class ParentRepo(val client: SupabaseClient) {
     /** The family's own configured timezone, read straight from the database (RLS lets any family member read their own family's row). */
     suspend fun familyTimezone(familyId: String): ApiResult<String?> =
         client.select("families", "select=timezone&id=eq.$familyId").map { a -> a.objects().firstOrNull()?.str("timezone") }
+
+    /** Whether the "forgot your password" phone unlock code is already set up (never returns the code itself). */
+    suspend fun recoveryStatus(familyId: String): ApiResult<RecoveryStatus> =
+        client.rpc("family_recovery_status", JSONObject().put("fid", familyId)).map { v ->
+            val o = v as? JSONObject
+            RecoveryStatus(o?.optBoolean("enrolled", false) == true, if (o?.isNull("created_at") == false) o.optString("created_at", "") else null)
+        }
+
+    /** Sets up (or replaces) the code. Returns the secret ONCE — show it to the parent, never fetch it again. */
+    suspend fun recoveryEnroll(familyId: String): ApiResult<RecoveryEnrollment> =
+        client.rpc("family_recovery_enroll", JSONObject().put("fid", familyId)).map { v ->
+            val o = v as JSONObject
+            RecoveryEnrollment(o.getString("secret"), o.getString("otpauth_url"), o.optInt("period_sec", 900))
+        }
+
+    /** Confirms the parent copied the secret into their authenticator app correctly, without unlocking anything. */
+    suspend fun recoveryConfirm(familyId: String, code: String): ApiResult<Boolean> =
+        client.rpc("family_recovery_confirm", JSONObject().put("fid", familyId).put("code", code)).map { v -> (v as? JSONObject)?.optBoolean("ok", false) == true }
 
     /** The silent text log: which app was open and what its on-screen title said. No picture is ever part of this. */
     suspend fun activityLog(childId: String, day: LocalDate): ApiResult<List<ActivityRow>> {

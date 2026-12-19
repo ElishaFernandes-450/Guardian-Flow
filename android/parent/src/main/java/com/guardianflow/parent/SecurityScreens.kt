@@ -112,7 +112,7 @@ internal fun LockScreen(onSignOutToPassword: () -> Unit) {
 // ───────────────────────── security settings ─────────────────────────
 
 @Composable
-internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: () -> Unit) {
+internal fun SecurityScreen(repo: ParentRepo, familyId: String?, onSignedOut: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val lock = remember { LockSettings.get(ctx) }
     var tick by remember { mutableIntStateOf(0) }
@@ -121,8 +121,9 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
     var pinDialog by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var twoStep by remember { mutableStateOf(false) }
+    var recovery by remember { mutableStateOf(false) }
     var changePass by remember { mutableStateOf(false) }
-    BackHandler(enabled = sessions || twoStep) { sessions = false; twoStep = false }
+    BackHandler(enabled = sessions || twoStep || recovery) { sessions = false; twoStep = false; recovery = false }
 
     if (sessions) {
         SessionsScreen(repo, onSignedOut) { sessions = false }
@@ -130,6 +131,10 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
     }
     if (twoStep) {
         TwoStepScreen(repo) { twoStep = false }
+        return
+    }
+    if (recovery && familyId != null) {
+        RecoveryCodeScreen(repo, familyId) { recovery = false }
         return
     }
 
@@ -155,6 +160,13 @@ internal fun SecurityScreen(repo: ParentRepo, onSignedOut: () -> Unit, onBack: (
         }
         FlItem("App PIN", if (hasPin) "On. Tap to change or remove it." else "Not set. A PIN is a backup if the fingerprint fails.", icon = Icons.Filled.Pin, onClick = { pinDialog = if (hasPin) "change" else "set" })
         FlItem("Two-step login", "A 6-digit code from an authenticator app when you sign in", icon = Icons.Filled.Security, onClick = { twoStep = true })
+        if (familyId != null) {
+            FlItem(
+                "Phone unlock backup code",
+                "If you're ever locked out of your account, use this to unlock your child's phone directly",
+                icon = Icons.Filled.VpnKey, onClick = { recovery = true },
+            )
+        }
         FlItem("Change password", "Choose a new password. Other phones are signed out.", icon = Icons.Filled.Lock, onClick = { changePass = true })
         FlItem("Active sessions", "See where you are signed in and sign out other phones", icon = Icons.Filled.Devices, onClick = { sessions = true })
         val n = note

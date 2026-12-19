@@ -305,6 +305,124 @@ internal fun TwoStepScreen(repo: ParentRepo, onBack: () -> Unit) {
     }
 }
 
+// ───────────────────────── phone unlock backup code ─────────────────────────
+
+/**
+ * A second, independent authenticator-app code, kept only for the day you can't sign in to this app at
+ * all (forgot your password, lost access to your email). Enter it on the child's own phone, on the lock
+ * screen, under "Parent access" — it both unlocks the phone right away and lifts today's time limit.
+ * It changes every 15 minutes and your child never sees it or any part of how it's made.
+ */
+@Composable
+internal fun RecoveryCodeScreen(repo: ParentRepo, familyId: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var status by remember { mutableStateOf<RecoveryStatus?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var warn by remember { mutableStateOf(false) }
+    var enrollment by remember { mutableStateOf<RecoveryEnrollment?>(null) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(reload) {
+        when (val r = repo.recoveryStatus(familyId)) { is ApiResult.Ok -> { status = r.value; error = null }; is ApiResult.Err -> error = r.message }
+        loaded = true
+    }
+    FlScreen("Phone unlock backup code", onBack) {
+        val e = error
+        if (e != null) Text(e, color = GfColors.Bad, modifier = Modifier.padding(6.dp))
+        if (!loaded) Text("Loading…", color = GfColors.Muted)
+        val en = enrollment
+        if (loaded && en != null) {
+            if (done) {
+                FlBlock {
+                    Text("You're set", color = GfColors.Good, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("If you're ever locked out, open this authenticator app and type the code it shows on your child's lock screen, under \"Parent access\".", color = GfColors.Muted)
+                }
+                FlPill("Done", modifier = Modifier.fillMaxWidth(), filled = true, onClick = { enrollment = null; code = ""; done = false; reload += 1 })
+            } else {
+                FlBlock {
+                    Text("Step 1. Add this to your authenticator app", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Use a different entry than Two-step login — open an authenticator app, choose \"Enter a setup key\", and type this key:", color = GfColors.Muted)
+                    Spacer(Modifier.height(8.dp))
+                    Text(en.secret.chunked(4).joinToString(" "), color = GfColors.Ink, style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(10.dp))
+                    FlPill("Copy the key", modifier = Modifier.fillMaxWidth(), light = true, onClick = {
+                        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Guardian Flow unlock key", en.secret))
+                    })
+                    Spacer(Modifier.height(8.dp))
+                    FlPill("Open in my authenticator app", modifier = Modifier.fillMaxWidth(), light = true, onClick = {
+                        try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(en.otpauthUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        catch (ex: Exception) { error = "No authenticator app was found. Install one, or type the key by hand." }
+                    })
+                }
+                FlBlock {
+                    Text("Step 2. Type the code it shows, to make sure it worked", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, label = { Text("6-digit code") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlPill(if (busy) "Please wait…" else "Confirm", modifier = Modifier.fillMaxWidth(), filled = true, onClick = {
+                        if (busy || code.length != 6) return@FlPill
+                        busy = true; error = null
+                        scope.launch {
+                            when (val r = repo.recoveryConfirm(familyId, code)) {
+                                is ApiResult.Ok -> if (r.value) { done = true; code = "" } else { error = "That's not the current code. Check the app and try again."; code = "" }
+                                is ApiResult.Err -> { error = r.message; code = "" }
+                            }
+                            busy = false
+                        }
+                    })
+                }
+                FlPill("Cancel", modifier = Modifier.fillMaxWidth(), light = true, onClick = { enrollment = null; code = "" })
+            }
+        } else if (loaded) {
+            val st = status
+            if (st == null || !st.enrolled) {
+                FlBlock {
+                    Text("Not set up", color = GfColors.Warn, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Set this up once, and you can always get back in and unlock your child's phone directly from it \u2014 even if you've forgotten your Guardian Flow password. You'll need your own authenticator app (the same kind used for Two-step login).", color = GfColors.Muted)
+                }
+                FlPill("Set up", modifier = Modifier.fillMaxWidth(), filled = true, onClick = { warn = true })
+            } else {
+                FlBlock {
+                    Text("Set up", color = GfColors.Good, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Open your authenticator app for the code, and type it on your child's lock screen under \"Parent access\" if you're ever locked out. It changes every 15 minutes.", color = GfColors.Muted)
+                }
+                FlPill("Replace with a new code", modifier = Modifier.fillMaxWidth(), light = true, onClick = { warn = true })
+            }
+        }
+    }
+
+    if (warn) {
+        AlertDialog(
+            onDismissRequest = { warn = false },
+            title = { Text("Before you continue") },
+            text = { Text("Setting this up (or replacing it) makes any older unlock code for this family stop working right away. Keep the new setup key somewhere safe \u2014 if you lose the authenticator app too, this backup way in stops working until you set it up again. Continue?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    warn = false; error = null
+                    scope.launch {
+                        when (val r = repo.recoveryEnroll(familyId)) {
+                            is ApiResult.Ok -> enrollment = r.value
+                            is ApiResult.Err -> error = r.message
+                        }
+                    }
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { warn = false }) { Text("Cancel") } },
+        )
+    }
+}
+
 // ───────────────────────── change password ─────────────────────────
 
 @Composable
