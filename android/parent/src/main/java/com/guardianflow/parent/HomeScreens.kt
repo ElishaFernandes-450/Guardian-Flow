@@ -548,7 +548,7 @@ private fun ScreenTimeTab(
 }
 
 @Composable
-internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick: () -> Unit) {
+internal fun SettingRow(icon: ImageVector, title: String, body: String, showArrow: Boolean = true, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -561,7 +561,10 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, onClick:
             Text(title, style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
             Text(body, style = MaterialTheme.typography.bodyMedium, color = GfColors.Muted)
         }
-        Icon(Icons.Filled.KeyboardArrowRight, null, tint = GfColors.Muted)
+        // Only a row that actually opens another screen gets the arrow — a row that just shows
+        // information, or does its one thing right here with no further screen to go to, shouldn't
+        // look like it leads somewhere else.
+        if (showArrow) Icon(Icons.Filled.KeyboardArrowRight, null, tint = GfColors.Muted)
     }
 }
 
@@ -664,16 +667,16 @@ private fun SettingsTab(data: AppData, repo: ParentRepo, serverHost: String, onR
             Spacer(Modifier.width(12.dp))
             Text("Settings", style = MaterialTheme.typography.headlineMedium, color = GfColors.Navy)
         }
-        GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·')) {} }
+        GfCard { SettingRow(Icons.Filled.Person, me?.email ?: "Signed in", "${me?.familyName ?: ""} · ${me?.role ?: ""}".trim(' ', '·'), showArrow = false) {} }
         GfCard { SettingRow(Icons.Filled.Lock, "Security", "Screen lock, fingerprint, PIN, two-step login and signed-in phones") { onSecurity() } }
         GfCard { SettingRow(Icons.Filled.Person, "Parents and guardians", "Invite another parent, change roles, remove someone") { onFamily() } }
-        GfCard { SettingRow(Icons.Filled.Share, "Download my family's data", "One file with your children, phones, rules and activity") { exportAsk = true } }
+        GfCard { SettingRow(Icons.Filled.Share, "Download my family's data", "One file with your children, phones, rules and activity", showArrow = false) { exportAsk = true } }
         val em = exportMsg
         if (em != null) Text(em, color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium)
-        GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones") { onRefresh() } }
-        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.11.0 · server $serverHost") {} }
-        GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.") {} }
-        GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.") {} }
+        GfCard { SettingRow(Icons.Filled.Refresh, "Refresh now", "Reload children and phones", showArrow = false) { onRefresh() } }
+        GfCard { SettingRow(Icons.Filled.Info, "About this version", "Guardian Flow Parents 0.11.0 · server $serverHost", showArrow = false) {} }
+        GfCard { SettingRow(Icons.Filled.Lock, "Privacy promise", "Children are always told what you can see. Nothing is hidden from them.", showArrow = false) {} }
+        GfCard { SettingRow(Icons.Filled.Warning, "Honest limits", "No app can promise to be unbreakable. It works differently on different phones.", showArrow = false) {} }
         SecondaryButton("Sign out", onClick = { confirm = true })
         com.guardianflow.core.ui.DangerButton("Delete my account", onClick = { typed = ""; delError = null; deleteAccount = true })
         Spacer(Modifier.height(8.dp))
