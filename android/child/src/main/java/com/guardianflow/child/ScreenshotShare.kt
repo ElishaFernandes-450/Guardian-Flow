@@ -145,10 +145,12 @@ class ScreenshotShareService : Service() {
         hw.recycle()
         hb.close()
         if (software == null) return null
-        val scale = (540f / software.width.coerceAtLeast(1)).coerceAtMost(1f)
+        // 800px wide, quality 62: big enough and clear enough to read on-screen text, while still a reasonable
+        // upload size for a picture sent every 1.5 seconds.
+        val scale = (800f / software.width.coerceAtLeast(1)).coerceAtMost(1f)
         val scaled = if (scale < 1f) Bitmap.createScaledBitmap(software, (software.width * scale).toInt().coerceAtLeast(1), (software.height * scale).toInt().coerceAtLeast(1), true) else software
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 45, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 62, out)
         if (scaled !== software) scaled.recycle()
         software.recycle()
         return out.toByteArray()

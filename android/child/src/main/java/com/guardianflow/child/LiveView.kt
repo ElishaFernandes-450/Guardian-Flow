@@ -103,7 +103,8 @@ class ScreenShareService : Service() {
         try { goForeground() } catch (e: Exception) { fail(); return START_NOT_STICKY }
         try {
             val dm = resources.displayMetrics
-            val scale = (540f / dm.widthPixels.coerceAtLeast(1)).coerceAtMost(1f)
+            // 800px wide: big enough to read on-screen text clearly, still a reasonable upload size.
+            val scale = (800f / dm.widthPixels.coerceAtLeast(1)).coerceAtMost(1f)
             val w = (dm.widthPixels * scale).toInt().coerceAtLeast(120)
             val h = (dm.heightPixels * scale).toInt().coerceAtLeast(120)
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -183,7 +184,7 @@ class ScreenShareService : Service() {
         full.copyPixelsFromBuffer(plane.buffer)
         val cropped = Bitmap.createBitmap(full, 0, 0, minOf(w, full.width), minOf(h, full.height))
         val out = ByteArrayOutputStream()
-        cropped.compress(Bitmap.CompressFormat.JPEG, 45, out)
+        cropped.compress(Bitmap.CompressFormat.JPEG, 62, out)
         if (cropped !== full) cropped.recycle()
         full.recycle()
         return out.toByteArray()
