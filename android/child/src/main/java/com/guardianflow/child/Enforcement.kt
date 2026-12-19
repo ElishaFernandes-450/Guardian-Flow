@@ -506,7 +506,9 @@ class EnforcementService : Service() {
                             else -> tryRecovery(code, forSettings)
                         }
                     }
-                    is ApiResult.Err -> tryRecovery(code, forSettings)
+                    // A real error (no internet, server down, session ended) — say so plainly rather than
+                    // silently trying the recovery code too and then blaming the code itself.
+                    is ApiResult.Err -> r.message
                 }
             } catch (e: Exception) { "Could not check the code. Check the internet." }
             done(msg)
@@ -534,7 +536,7 @@ class EnforcementService : Service() {
                     else -> "That code is not right. Check it with your parent."
                 }
             }
-            is ApiResult.Err -> "That code is not right. Check it with your parent."
+            is ApiResult.Err -> r.message
         }
     } catch (e: Exception) { "Could not check the code. Check the internet." }
 
