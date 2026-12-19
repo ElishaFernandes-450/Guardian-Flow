@@ -21,7 +21,11 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     BATTERY("Unrestricted battery", "Stops the phone from putting the app to sleep, so the rules keep working.", true),
     DEVICE_ADMIN("Device administrator", "Makes it harder to remove this app. It cannot read anything on the phone.", true),
     LOCATION("Location (GPS)", "Lets your parent see where this phone is. Choose \"Allow all the time\" and keep Location switched on.", true),
-    ACTIVITY_LOG("Activity log", "Lets your parent see which apps were open and what the screen's title said, as plain text. Turned on once here; no question appears afterwards.", false),
+    // This closes the fastest way to remove the app: without it, a child who taps "Uninstall" on the app-info
+    // page has a short window before the app notices and blocks it (still blocked, just slower). With it on,
+    // that page is backed out of the instant it opens. It also lets the parent see, as plain text, which apps
+    // were open and what the screen's title said. Turned on once here; no question appears afterwards.
+    ACTIVITY_LOG("Activity log", "Closes the fastest way to remove this app, and lets your parent see which apps were open and what the screen's title said, as plain text. Turned on once here; no question appears afterwards.", true),
 }
 
 object PermissionChecks {

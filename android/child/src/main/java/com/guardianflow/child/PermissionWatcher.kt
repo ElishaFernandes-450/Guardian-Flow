@@ -33,8 +33,9 @@ object Sync {
         if (!deps.client.hasSession) return unlink(ctx, "Sign-in ended. Please link this phone again.")
         val admin = ComponentName(ctx, GfAdminReceiver::class.java)
         val perms = JSONObject()
+        // Activity log is now a required permission (see Perm.ACTIVITY_LOG), so the loop below already reports
+        // it as "activity_log" — no separate line needed.
         Perm.values().filter { it.required }.forEach { perms.put(it.name.lowercase(), PermissionChecks.isGranted(ctx, it, admin)) }
-        perms.put("activity_log", PermissionChecks.isGranted(ctx, Perm.ACTIVITY_LOG, admin))
         EnforcementService.start(ctx)
         perms.put("enforcement", EnforcementService.isRunning(prefs, 120_000L))
         val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
