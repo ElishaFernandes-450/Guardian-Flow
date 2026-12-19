@@ -66,7 +66,7 @@ struct FamilyScreen: View {
         .navigationTitle("Guardian Flow")
         .task { await load() }
         .navigationDestination(for: ChildRow.self) { child in
-            ChildDetailScreen(client: client, child: child)
+            ChildDetailScreen(client: client, child: child, familyId: me?.familyId ?? "")
         }
     }
 

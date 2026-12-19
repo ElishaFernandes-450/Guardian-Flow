@@ -8,6 +8,7 @@ import GFCore
 struct ChildDetailScreen: View {
     let client: SupabaseClient
     let child: ChildRow
+    let familyId: String
     private var family: ParentFamily { ParentFamily(client: client) }
 
     @State private var controls: ChildControls?
@@ -89,6 +90,9 @@ struct ChildDetailScreen: View {
                 }
                 NavigationLink("View activity log") {
                     ActivityLogScreen(client: client, child: child)
+                }
+                NavigationLink("Manage apps") {
+                    AppRulesScreen(client: client, child: child, familyId: familyId)
                 }
             }
 
