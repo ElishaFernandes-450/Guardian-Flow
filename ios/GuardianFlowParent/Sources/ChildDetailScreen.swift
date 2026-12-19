@@ -66,19 +66,30 @@ struct ChildDetailScreen: View {
                     Text("No phones linked yet.").foregroundStyle(.secondary)
                 }
                 ForEach(devices.filter { $0.childId == child.id }) { device in
-                    VStack(alignment: .leading) {
-                        Text(device.name)
-                        Text(device.isActive ? "Active" : device.isPending ? "Waiting for approval" : device.status)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Remove", role: .destructive) { revokingDevice = device }
-                        Button("Rename") {
-                            renameText = device.name
-                            renamingDevice = device
+                    if device.isActive {
+                        NavigationLink {
+                            LiveScreenScreen(client: client, child: child, familyId: familyId, deviceId: device.id)
+                        } label: {
+                            deviceRow(device)
                         }
-                        .tint(.blue)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button("Remove", role: .destructive) { revokingDevice = device }
+                            Button("Rename") {
+                                renameText = device.name
+                                renamingDevice = device
+                            }
+                            .tint(.blue)
+                        }
+                    } else {
+                        deviceRow(device)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("Remove", role: .destructive) { revokingDevice = device }
+                                Button("Rename") {
+                                    renameText = device.name
+                                    renamingDevice = device
+                                }
+                                .tint(.blue)
+                            }
                     }
                 }
                 Button("Add a phone") { addingPhone = true }
@@ -132,6 +143,16 @@ struct ChildDetailScreen: View {
             }
         } message: {
             Text("This phone will stop being supervised until it's linked again.")
+        }
+    }
+
+    @ViewBuilder
+    private func deviceRow(_ device: DeviceRow) -> some View {
+        VStack(alignment: .leading) {
+            Text(device.name)
+            Text(device.isActive ? "Active" : device.isPending ? "Waiting for approval" : device.status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 

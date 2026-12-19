@@ -251,6 +251,34 @@ public actor SupabaseClient {
         await authed(method: "DELETE", path: "/rest/v1/\(table)?\(filter)", body: nil, prefer: "return=minimal") { _ in () }
     }
 
+    // MARK: - Storage
+
+    /// Downloads a small file (for example, the latest live-screen frame). `fresh: true` adds a
+    /// cache-busting query parameter, since a live-screen poll must never see a cached copy of
+    /// the previous frame.
+    public func downloadObject(bucket: String, path: String, fresh: Bool = false) async -> ApiResult<Data> {
+        guard cfg.isConfigured else { return notConfigured() }
+        guard store.accessToken != nil else {
+            return .err(code: "session_ended", message: ErrorText.friendly(code: "session_ended", rawMessage: nil, httpStatus: 401), httpStatus: 401)
+        }
+        var fullPath = "/storage/v1/object/authenticated/\(bucket)/\(path)"
+        if fresh { fullPath += "?t=\(Int(Date().timeIntervalSince1970 * 1000))" }
+        var r = await rawBinary(method: "GET", path: fullPath)
+        if case .http(let status, let data) = r, status == 401 || (status == 400 && String(data: data, encoding: .utf8)?.contains("JWT") == true) {
+            if await refresh() {
+                r = await rawBinary(method: "GET", path: fullPath)
+            } else {
+                return .err(code: "session_ended", message: ErrorText.friendly(code: "session_ended", rawMessage: nil, httpStatus: 401), httpStatus: 401)
+            }
+        }
+        switch r {
+        case .fail: return httpFailErr()
+        case .http(let status, let data):
+            guard (200...299).contains(status) else { return httpErr(status, String(data: data, encoding: .utf8) ?? "") }
+            return .ok(data)
+        }
+    }
+
     private enum ParseError: Error { case malformed }
 
     private func authed<T>(
@@ -281,6 +309,11 @@ public actor SupabaseClient {
 
     private enum Raw {
         case http(status: Int, text: String)
+        case fail
+    }
+
+    private enum RawBinary {
+        case http(status: Int, data: Data)
         case fail
     }
 
@@ -326,6 +359,19 @@ public actor SupabaseClient {
         }
         guard let (status, data) = await transport.send(req) else { return .fail }
         return .http(status: status, text: String(data: data, encoding: .utf8) ?? "")
+    }
+
+    private func rawBinary(method: String, path: String) async -> RawBinary {
+        guard cfg.isConfigured, let url = URL(string: cfg.baseUrl + path) else { return .fail }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 20
+        req.setValue(cfg.anonKey, forHTTPHeaderField: "apikey")
+        let bearer = store.accessToken ?? (cfg.anonKey.hasPrefix("eyJ") ? cfg.anonKey : nil)
+        if let bearer { req.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
+        req.setValue("no-cache", forHTTPHeaderField: "cache-control")
+        guard let (status, data) = await transport.send(req) else { return .fail }
+        return .http(status: status, data: data)
     }
 }
 
