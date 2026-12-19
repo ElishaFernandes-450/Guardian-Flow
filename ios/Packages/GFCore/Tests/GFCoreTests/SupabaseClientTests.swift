@@ -4,23 +4,20 @@ import XCTest
 /// A canned-response stand-in for the network, so these tests exercise SupabaseClient's real
 /// logic (session saving, 401-triggers-refresh-then-retry, error mapping) without making an
 /// actual HTTP call.
-private final class StubTransport: HTTPTransport {
+private actor StubTransport: HTTPTransport {
     struct Call { let request: URLRequest }
 
     /// One scripted response per call, in order. If calls outrun the script, the last entry repeats.
     private let script: [(status: Int, body: String)]
     private(set) var calls: [Call] = []
     private var index = 0
-    private let lock = NSLock()
 
     init(_ script: [(status: Int, body: String)]) { self.script = script }
 
     func send(_ request: URLRequest) async -> (status: Int, body: Data)? {
-        lock.lock()
         calls.append(Call(request: request))
         let i = min(index, script.count - 1)
         index += 1
-        lock.unlock()
         let entry = script[i]
         return (entry.status, Data(entry.body.utf8))
     }
@@ -65,7 +62,7 @@ final class SupabaseClientTests: XCTestCase {
         guard case .err(let code, _, let status) = result else { return XCTFail("expected error, got \(result)") }
         XCTAssertEqual(code, "session_ended")
         XCTAssertEqual(status, 401)
-        XCTAssertEqual(transport.calls.count, 0, "should not have made a network call with no access token")
+        XCTAssertEqual(await transport.calls.count, 0, "should not have made a network call with no access token")
     }
 
     func testExpiredTokenTriggersRefreshThenRetries() async {
@@ -85,7 +82,7 @@ final class SupabaseClientTests: XCTestCase {
         guard case .ok(let rows) = result else { return XCTFail("expected success after refresh, got \(result)") }
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(store.accessToken, "tok2")
-        XCTAssertEqual(transport.calls.count, 3)
+        XCTAssertEqual(await transport.calls.count, 3)
     }
 
     func testRefreshFailureEndsSessionRatherThanLoopingForever() async {
@@ -103,7 +100,7 @@ final class SupabaseClientTests: XCTestCase {
         guard case .err(let code, _, _) = result else { return XCTFail("expected error, got \(result)") }
         XCTAssertEqual(code, "session_ended")
         XCTAssertNil(store.accessToken, "a rejected refresh should clear the stored session")
-        XCTAssertEqual(transport.calls.count, 2, "should not retry a third time after the refresh itself failed")
+        XCTAssertEqual(await transport.calls.count, 2, "should not retry a third time after the refresh itself failed")
     }
 
     func testNotConfiguredFailsWithoutAnyNetworkCall() async {
@@ -117,7 +114,7 @@ final class SupabaseClientTests: XCTestCase {
 
         guard case .err(let code, _, _) = result else { return XCTFail("expected error, got \(result)") }
         XCTAssertEqual(code, "not_configured")
-        XCTAssertEqual(transport.calls.count, 0)
+        XCTAssertEqual(await transport.calls.count, 0)
     }
 
     func testSignOutClearsLocalSessionEvenWithoutAccessToken() async {
@@ -139,7 +136,7 @@ final class SupabaseClientTests: XCTestCase {
 
         _ = await client.select(table: "children", query: "select=*")
 
-        guard let req = transport.calls.first?.request else { return XCTFail("expected a request") }
+        guard let req = await transport.calls.first?.request else { return XCTFail("expected a request") }
         XCTAssertEqual(req.value(forHTTPHeaderField: "apikey"), testConfig.anonKey)
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer my-token")
         XCTAssertEqual(req.url?.absoluteString, "https://example.supabase.co/rest/v1/children?select=*")
