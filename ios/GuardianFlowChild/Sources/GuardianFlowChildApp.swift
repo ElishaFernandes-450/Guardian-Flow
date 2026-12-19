@@ -55,7 +55,7 @@ struct LinkPhoneScreen: View {
                 if !code.isEmpty {
                     Text(isValid ? PairingRules.prettyCode(normalized) : "Not a valid code yet")
                         .font(.footnote)
-                        .foregroundStyle(isValid ? .secondary : .red)
+                        .foregroundStyle(isValid ? Color.gray : Color.red)
                 }
 
                 Button("Use this code") {
