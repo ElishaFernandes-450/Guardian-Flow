@@ -21,10 +21,14 @@ struct RootScreen: View {
 
     var body: some View {
         Group {
-            switch signedIn {
-            case true: HomeScreen(client: client)
-            case false: SignInScreen(client: client, onSignedIn: { signedIn = true })
-            case nil: ProgressView()
+            if let signedIn {
+                if signedIn {
+                    HomeScreen(client: client)
+                } else {
+                    SignInScreen(client: client, onSignedIn: { self.signedIn = true })
+                }
+            } else {
+                ProgressView()
             }
         }
         .task {
