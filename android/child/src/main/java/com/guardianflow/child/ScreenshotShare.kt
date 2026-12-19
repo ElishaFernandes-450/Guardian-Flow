@@ -10,19 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.PixelFormat
 import android.hardware.HardwareBuffer
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.provider.Settings
 import android.view.Display
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,8 +35,11 @@ import kotlin.coroutines.resume
  * This only works when both are true: the phone is Android 11 or newer (this is a real Android API limit,
  * not a Guardian Flow choice), and the child has Activity log turned on in Settings. If either is not true,
  * Enforcement.kt falls back to the regular live screen (ScreenShareService), which does show Android's own
- * one-tap box every time. A red bar and an ongoing notification are shown here too, the whole time, so this
- * is never hidden from the child even though Android itself does not require a notice for it.
+ * one-tap box every time.
+ *
+ * Android still requires an ongoing notification for any foreground service like this one (that rule is not
+ * optional on Android 8+, and cannot be switched off by this app) — but nothing is drawn on the child's own
+ * screen for it any more.
  */
 object ScreenshotShare {
     /** True only when this phone and this child's settings can actually use the no-popup path right now. */
@@ -55,9 +49,7 @@ object ScreenshotShare {
 class ScreenshotShareService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
-    private var banner: View? = null
     private var commandId = ""
-    private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,7 +61,6 @@ class ScreenshotShareService : Service() {
         if (Build.VERSION.SDK_INT < 30 || svc == null) { fail(); return START_NOT_STICKY }
         try { goForeground() } catch (e: Exception) { fail(); return START_NOT_STICKY }
         active = true; instance = this
-        showBanner()
         job = scope.launch { loop(svc) }
         return START_NOT_STICKY
     }
@@ -90,24 +81,6 @@ class ScreenshotShareService : Service() {
             .addAction(0, "Stop", stop)
             .setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(NOTIF_ID, n)
-    }
-
-    private fun showBanner() {
-        main.post {
-            if (!Settings.canDrawOverlays(this)) return@post
-            val bar = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(0xFFC62828.toInt()); setPadding(32, 14, 32, 14)
-            }
-            bar.addView(TextView(this).apply { text = "● Your parent can see your screen"; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            bar.addView(TextView(this).apply { text = "STOP"; setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; setPadding(24, 8, 8, 8); setOnClickListener { stopSelf() } })
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT,
-            ).apply { gravity = Gravity.TOP }
-            try { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(bar, lp); banner = bar } catch (e: Exception) { banner = null }
-        }
     }
 
     private suspend fun loop(svc: AccessibilityService) {
@@ -160,8 +133,6 @@ class ScreenshotShareService : Service() {
         val wasActive = active
         active = false; instance = null
         job?.cancel()
-        banner?.let { b -> try { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(b) } catch (e: Exception) {} }
-        banner = null
         if (wasActive) {
             val id = commandId; val ctx = applicationContext
             CoroutineScope(Dispatchers.IO).launch {

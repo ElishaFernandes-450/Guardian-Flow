@@ -220,7 +220,7 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
             Text("See ${child.name}'s screen, live", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(
-                "This opens right away — ${child.name} is not asked. If Activity log is turned on and the phone is new enough, there's no Android box at all. Otherwise Android shows its own one-tap box on ${child.name}'s phone before the screen can be shared; that belongs to Android and cannot be removed either way. A red bar on their screen always shows while this is on, so it's never hidden from them. A small picture is sent every second or two, nothing is recorded, and it stops by itself after 10 minutes. Leaving this page does not stop it.",
+                "This opens right away — ${child.name} is not asked, and nothing is shown on their screen while it runs. If Activity log is turned on and the phone is new enough, there is no notice on the screen at all (Android still keeps one small ongoing notification in their notification shade the whole time this runs — that's an Android rule for any app doing background work like this, and it cannot be switched off). Otherwise Android shows its own one-tap box on ${child.name}'s phone before the screen can be shared; that belongs to Android and cannot be removed either way. A small picture is sent every second or two, nothing is recorded, and it stops by itself after 10 minutes. Leaving this page does not stop it.",
                 color = GfColors.Muted,
             )
         }
