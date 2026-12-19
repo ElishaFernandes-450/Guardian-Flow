@@ -1,10 +1,10 @@
 import SwiftUI
 import GFCore
 
-/// One child's controls and phones. A starting slice of Android's ControlScreens.kt — the parts
-/// a parent changes most often (lock now, bonus time, daily limit, location sharing) plus
-/// managing their linked phones. Not ported yet: weekly schedules, downtime/school hours, web
-/// filter, per-app rules, usage charts, activity log, live screen.
+/// One child's controls and phones. A growing slice of Android's ControlScreens.kt — lock now,
+/// bonus time, daily limit, location sharing, managing linked phones, screen time, the activity
+/// log, per-app rules and the weekly schedule/downtime/school hours/web filter/emergency contacts
+/// screen. Not ported yet: live screen, phone-unlock recovery, account/session management.
 struct ChildDetailScreen: View {
     let client: SupabaseClient
     let child: ChildRow
@@ -93,6 +93,9 @@ struct ChildDetailScreen: View {
                 }
                 NavigationLink("Manage apps") {
                     AppRulesScreen(client: client, child: child, familyId: familyId)
+                }
+                NavigationLink("Schedule, downtime and web filter") {
+                    ScheduleScreen(client: client, child: child)
                 }
             }
 
