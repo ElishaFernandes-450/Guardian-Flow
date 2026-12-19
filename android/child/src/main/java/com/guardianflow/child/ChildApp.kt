@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Face
@@ -413,12 +414,22 @@ private fun HomeScreen(
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var running by remember { mutableStateOf(EnforcementService.isRunning(prefs)) }
+    var appsScreen by remember { mutableStateOf(false) }
+    var appRows by remember { mutableStateOf<List<AppUsageRow>?>(null) }
     LaunchedEffect(resumeTick) {
         EnforcementService.start(context)
         view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "", cachedFamilyZone(prefs))
     }
+    LaunchedEffect(appsScreen) {
+        if (appsScreen) appRows = deps.repo.appUsageRows(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "", cachedFamilyZone(prefs))
+    }
     LaunchedEffect(Unit) { while (true) { running = EnforcementService.isRunning(prefs); delay(3000) } }
     var detail by remember { mutableStateOf<String?>(null) }
+
+    if (appsScreen) {
+        AppUsageScreen((view?.usedSeconds ?: 0) / 60, appRows, onBack = { appsScreen = false })
+        return
+    }
     val lastSync = remember(resumeTick) { prefs.getLong("last_sync_ms", 0L) }
     val lastText = if (lastSync == 0L) "not yet"
     else Duration.ofMillis(System.currentTimeMillis() - lastSync).toMinutes().let { m -> if (m < 2) "just now" else if (m < 120) "$m min ago" else "${m / 60} h ago" }
@@ -497,6 +508,11 @@ private fun HomeScreen(
             Spacer(Modifier.height(6.dp))
             Text("Last report to your parent: $lastText", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
         }
+        GfCard {
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable { appsScreen = true }) {
+                InfoRow(Icons.Filled.BarChart, "My apps today", "See which apps are blocked, time-limited or unlimited, and how much each was used")
+            }
+        }
 
         Text("Screen time controls", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
         GfCard {
@@ -569,8 +585,69 @@ private fun HomeScreen(
     }
 }
 
+// ───────────────────────── My apps today ─────────────────────────
 
-// ───────────────────────── Time-up preview ─────────────────────────
+/** A read-only look at today's rules, app by app. Nothing on this screen can change anything. */
+@Composable
+private fun AppUsageScreen(totalUsedMin: Int, rows: List<AppUsageRow>?, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled = true) { onBack() }
+    Column(
+        Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("‹ Back", color = GfColors.Navy) }
+        Text("My apps today", style = MaterialTheme.typography.titleLarge, color = GfColors.Navy)
+        Text(durText(totalUsedMin) + " used today, across every app.", color = GfColors.Muted)
+
+        if (rows == null) {
+            Text("Loading…", color = GfColors.Muted)
+        } else if (rows.isEmpty()) {
+            Text("No apps to show yet.", color = GfColors.Muted)
+        } else {
+            val blocked = rows.filter { it.blocked }
+            val limited = rows.filter { !it.blocked && it.limitMin != null }
+            val unlimited = rows.filter { !it.blocked && it.limitMin == null }
+
+            if (blocked.isNotEmpty()) {
+                Text("Blocked", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
+                GfCard {
+                    blocked.forEachIndexed { i, r ->
+                        if (i > 0) Spacer(Modifier.height(10.dp))
+                        InfoRow(Icons.Filled.Lock, r.name, if (r.usedMin > 0) "Used ${durText(r.usedMin)} before it was blocked today" else "Not opened today", Tone.Bad)
+                    }
+                }
+            }
+            if (limited.isNotEmpty()) {
+                Text("Time limit", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
+                GfCard {
+                    limited.forEachIndexed { i, r ->
+                        if (i > 0) Spacer(Modifier.height(16.dp))
+                        val lim = (r.limitMin ?: 1).coerceAtLeast(1)
+                        Text(r.name, style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                        Spacer(Modifier.height(4.dp))
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { (r.usedMin.toFloat() / lim).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                            color = if (r.usedMin >= lim) GfColors.Warn else GfColors.Primary, trackColor = GfColors.SoftBlue,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text("${durText(r.usedMin)} of ${durText(r.limitMin ?: 0)}", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+                    }
+                }
+            }
+            if (unlimited.isNotEmpty()) {
+                Text("Unlimited", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
+                GfCard {
+                    unlimited.forEachIndexed { i, r ->
+                        if (i > 0) Spacer(Modifier.height(10.dp))
+                        InfoRow(Icons.Filled.CheckCircle, r.name, if (r.usedMin > 0) "Used ${durText(r.usedMin)} today" else "Not opened today", Tone.Good)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
 
 // ───────────────────────── Time-up preview ─────────────────────────
 

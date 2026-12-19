@@ -22,6 +22,9 @@ data class SupervisedView(
     val locationSharing: Boolean = false,
 )
 
+/** One installed app's status for the day, for the child's own "My apps" screen. Read-only — nothing here can change anything. */
+data class AppUsageRow(val name: String, val usedMin: Int, val limitMin: Int?, val blocked: Boolean)
+
 private fun nice(t: String): String =
     try { LocalTime.parse(t.take(5)).format(DateTimeFormatter.ofPattern("h:mm a")) } catch (e: Exception) { t }
 
@@ -75,4 +78,42 @@ suspend fun ChildRepo.supervisedView(childId: String, deviceId: String, zone: ja
     } catch (e: Exception) { 0 }
     val sharing = (client.select("children", "select=location_sharing_enabled&id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0)?.optBoolean("location_sharing_enabled", false) ?: false
     return SupervisedView(daily, used, down, school, blocked, total, locked, weekly, blockedNames, limitedNames, bonusLeft, sharing)
+}
+
+/**
+ * Every installed app, with today's status: blocked, time-limited (with the limit and how much is used so
+ * far), or unlimited. Read-only — this screen has no buttons that change anything; limits can only be
+ * changed by a parent, or by the "forgot your password" recovery code on the lock screen.
+ */
+suspend fun ChildRepo.appUsageRows(childId: String, deviceId: String, zone: java.time.ZoneId): List<AppUsageRow> {
+    if (childId.isBlank()) return emptyList()
+    val today = LocalDate.now(zone)
+    val installed = (client.select("installed_apps", "select=package_id,name&child_id=eq.$childId&uninstalled_at=is.null") as? ApiResult.Ok)?.value
+    val rules = (client.select("app_rules", "select=package_id,rule,daily_limit_minutes&child_id=eq.$childId") as? ApiResult.Ok)?.value
+    val usage = if (deviceId.isBlank()) null
+        else (client.select("app_usage_daily", "select=package_id,seconds&device_id=eq.$deviceId&usage_date=eq.$today") as? ApiResult.Ok)?.value
+
+    val blockedPkgs = HashSet<String>(); val limitByPkg = HashMap<String, Int>()
+    if (rules != null) for (i in 0 until rules.length()) {
+        val r = rules.optJSONObject(i) ?: continue
+        val pkg = r.optString("package_id"); if (pkg.isBlank()) continue
+        when (r.optString("rule")) {
+            "block" -> blockedPkgs.add(pkg)
+            "limit" -> limitByPkg[pkg] = r.optInt("daily_limit_minutes")
+        }
+    }
+    val usedSecByPkg = HashMap<String, Int>()
+    if (usage != null) for (i in 0 until usage.length()) {
+        val u = usage.optJSONObject(i) ?: continue
+        val pkg = u.optString("package_id"); if (pkg.isBlank()) continue
+        usedSecByPkg[pkg] = (usedSecByPkg[pkg] ?: 0) + u.optInt("seconds", 0)
+    }
+    val rows = ArrayList<AppUsageRow>()
+    if (installed != null) for (i in 0 until installed.length()) {
+        val a = installed.optJSONObject(i) ?: continue
+        val pkg = a.optString("package_id"); if (pkg.isBlank()) continue
+        val name = a.optString("name").ifBlank { pkg }
+        rows.add(AppUsageRow(name, (usedSecByPkg[pkg] ?: 0) / 60, limitByPkg[pkg], blockedPkgs.contains(pkg)))
+    }
+    return rows.sortedWith(compareBy({ !it.blocked }, { it.limitMin == null }, { -it.usedMin }))
 }
