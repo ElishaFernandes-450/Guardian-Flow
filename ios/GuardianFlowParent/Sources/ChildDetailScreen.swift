@@ -17,6 +17,9 @@ struct ChildDetailScreen: View {
     @State private var error: String?
     @State private var busy = false
     @State private var addingPhone = false
+    @State private var renamingDevice: DeviceRow?
+    @State private var renameText = ""
+    @State private var revokingDevice: DeviceRow?
 
     var body: some View {
         List {
@@ -68,6 +71,14 @@ struct ChildDetailScreen: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Remove", role: .destructive) { revokingDevice = device }
+                        Button("Rename") {
+                            renameText = device.name
+                            renamingDevice = device
+                        }
+                        .tint(.blue)
+                    }
                 }
                 Button("Add a phone") { addingPhone = true }
             }
@@ -82,6 +93,29 @@ struct ChildDetailScreen: View {
             NavigationStack {
                 AddPhoneScreen(client: client, child: child)
             }
+        }
+        .alert("Rename phone", isPresented: Binding(
+            get: { renamingDevice != nil },
+            set: { if !$0 { renamingDevice = nil } }
+        )) {
+            TextField("Name", text: $renameText)
+            Button("Cancel", role: .cancel) { renamingDevice = nil }
+            Button("Save") {
+                if let device = renamingDevice { rename(device, to: renameText) }
+                renamingDevice = nil
+            }
+        }
+        .alert("Remove this phone?", isPresented: Binding(
+            get: { revokingDevice != nil },
+            set: { if !$0 { revokingDevice = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { revokingDevice = nil }
+            Button("Remove", role: .destructive) {
+                if let device = revokingDevice { revoke(device) }
+                revokingDevice = nil
+            }
+        } message: {
+            Text("This phone will stop being supervised until it's linked again.")
         }
     }
 
@@ -145,6 +179,32 @@ struct ChildDetailScreen: View {
             let result = await family.setLocationSharing(childId: child.id, on: on)
             busy = false
             if case .err(_, let message, _) = result { error = message }
+        }
+    }
+
+    private func rename(_ device: DeviceRow, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        busy = true
+        Task {
+            let result = await family.renameDevice(deviceId: device.id, name: trimmed)
+            busy = false
+            switch result {
+            case .ok: await load()
+            case .err(_, let message, _): error = message
+            }
+        }
+    }
+
+    private func revoke(_ device: DeviceRow) {
+        busy = true
+        Task {
+            let result = await family.revoke(deviceId: device.id)
+            busy = false
+            switch result {
+            case .ok: await load()
+            case .err(_, let message, _): error = message
+            }
         }
     }
 }
