@@ -62,6 +62,7 @@ targets:
           - UIInterfaceOrientationPortrait
         GF_SUPABASE_URL: YOUR-SUPABASE-URL
         GF_SUPABASE_ANON_KEY: YOUR-SUPABASE-ANON-KEY
+        NSCameraUsageDescription: "Used to scan the QR code your parent shows on their phone when linking this phone."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.guardianflow.child

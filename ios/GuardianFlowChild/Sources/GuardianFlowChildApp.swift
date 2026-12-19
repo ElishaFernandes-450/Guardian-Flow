@@ -23,27 +23,27 @@ private enum LinkState: Equatable {
     case failed(message: String)
 }
 
-/// First real screen of the iPhone Kids app: typing in the pairing code a parent shows on their
-/// phone, then waiting for the parent to approve this phone, same two-step flow as Android's
-/// `ChildApp.kt` (redeem → show the PIN → poll `pendingState()` → `confirm()` once approved).
-/// Camera QR scanning (the main way on Android, via AVFoundation here) is not wired up yet — this
-/// screen deliberately starts with the no-camera fallback, since that path has to exist and be
-/// solid either way (it's what the Android app falls back to on tablets with no camera, or if the
-/// scanner fails to open).
+/// First real screen of the iPhone Kids app: scanning or typing in the pairing code a parent
+/// shows on their phone, then waiting for the parent to approve this phone, same two-step flow as
+/// Android's `ChildApp.kt` (redeem → show the PIN → poll `pendingState()` → `confirm()` once
+/// approved). If the device has no camera, or the person declines the camera permission, the
+/// screen falls back to typing the code — the same fallback Android uses on a tablet with no
+/// camera.
 ///
 /// This is a starting skeleton, not the finished app: enforcement (app limits, screen time,
-/// location), the lock screen, activity log and everything else from the Android Kids app
-/// (Enforcement.kt, ActivityLog.kt, ChildApp.kt) still needs to be built for iOS, and each of
-/// those needs its own research into what iOS actually allows an app to do (iOS's rules for
-/// parental-control apps are different from Android's — Apple's own Screen Time / Family
-/// Controls framework is the likely real path for a lot of this, and needs a special Apple
-/// entitlement, not just an App Store account).
+/// location) and the lock screen are on hold for now — they need Apple's Family Controls system,
+/// which needs the child's phone in the parent's Apple Family Sharing group and a separate
+/// approval from Apple to publish the app, not just an App Store account. Activity log and
+/// everything else from the Android Kids app (Enforcement.kt, ActivityLog.kt, ChildApp.kt) is
+/// still to be built.
 struct LinkPhoneScreen: View {
     let pairing: ChildPairing
 
     @State private var code: String = ""
     @State private var state: LinkState = .enteringCode
     @State private var pollTask: Task<Void, Never>?
+    @State private var showScanner = false
+    @State private var scannerUnavailable = false
 
     private var normalized: String { PairingRules.normalizeCode(code) }
     private var isValid: Bool { PairingRules.isValidCode(code) }
@@ -68,6 +68,22 @@ struct LinkPhoneScreen: View {
             .navigationTitle("Guardian Flow Kids")
         }
         .onDisappear { pollTask?.cancel() }
+        .sheet(isPresented: $showScanner) {
+            QRScannerView(
+                onScanned: { text in
+                    showScanner = false
+                    if let scannedCode = PairingRules.codeFromScan(text) {
+                        code = scannedCode
+                        redeem()
+                    }
+                },
+                onUnavailable: {
+                    showScanner = false
+                    scannerUnavailable = true
+                }
+            )
+            .ignoresSafeArea()
+        }
     }
 
     private var icon: String {
@@ -81,10 +97,22 @@ struct LinkPhoneScreen: View {
     @ViewBuilder private var entryForm: some View {
         Text("Link this phone")
             .font(.title2.bold())
-        Text("Ask your parent for the code on their screen, then type it below.")
+        Text(scannerUnavailable
+             ? "Ask your parent for the code on their screen, then type it below."
+             : "Scan the QR code on your parent's screen, or type the code below.")
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
+
+        if !scannerUnavailable {
+            Button {
+                showScanner = true
+            } label: {
+                Label("Scan QR code", systemImage: "qrcode.viewfinder")
+            }
+            .buttonStyle(.bordered)
+            .disabled(state == .redeeming)
+        }
 
         TextField("Code", text: $code)
             .textInputAutocapitalization(.characters)

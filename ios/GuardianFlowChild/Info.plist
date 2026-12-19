@@ -24,5 +24,7 @@
 	<string>YOUR-SUPABASE-URL</string>
 	<key>GF_SUPABASE_ANON_KEY</key>
 	<string>YOUR-SUPABASE-ANON-KEY</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Used to scan the QR code your parent shows on their phone when linking this phone.</string>
 </dict>
 </plist>
