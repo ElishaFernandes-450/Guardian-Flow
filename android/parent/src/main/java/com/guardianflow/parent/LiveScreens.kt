@@ -154,6 +154,13 @@ internal fun EmergencyScreen(child: ChildRow, c: Controls, save: (List<Pair<Stri
 
 // ───────────────────────── live screen ─────────────────────────
 
+/** How long a "delivered" session can go without a fresh frame before the parent is warned it may be stale. */
+private const val STALE_AFTER_MS = 20_000L
+/** How long a "delivered" session can go without a fresh frame before this screen gives up on it as lost. */
+private const val LOST_AFTER_MS = 45_000L
+/** Backstop in case the child device's own 10-minute cap never gets reported back (process killed, no onDestroy). */
+private const val HARD_TIMEOUT_MS = 11 * 60_000L
+
 /**
  * Watch the child's screen live. Starts right away, with no question sent to the child. Android itself still shows its
  * own one-tap "Start now" box on the child's phone before any screen can be captured — that belongs to Android, not
@@ -170,12 +177,20 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
     var frameAt by remember { mutableStateOf<Instant?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // True once a "delivered" session has gone quiet for a while: the only thing that normally flips a
+    // delivered command to "completed" is the child device's own service shutting down cleanly, which never
+    // happens if that process is killed abnormally (force-stopped, battery-optimization kill, crash). Without
+    // this, the screen would keep showing "Live" with a frozen frame forever, with nothing telling the parent
+    // the feed has actually died.
+    var stale by remember { mutableStateOf(false) }
 
     LaunchedEffect(cmdId) {
         val id = cmdId
         if (id == null) { LiveSession.clear(key); return@LaunchedEffect }
         LiveSession.set(key, id)
         val started = System.currentTimeMillis()
+        var lastFrameMs = started
+        stale = false
         while (true) {
             val s = (repo.commandStatus(id) as? ApiResult.Ok)?.value
             status = s
@@ -183,11 +198,19 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
                 val r = repo.liveFrame(familyId, child.id)
                 if (r is ApiResult.Ok) {
                     val b = BitmapFactory.decodeByteArray(r.value, 0, r.value.size)?.asImageBitmap()
-                    if (b != null) { frame = b; frameAt = Instant.now() }
+                    if (b != null) { frame = b; frameAt = Instant.now(); lastFrameMs = System.currentTimeMillis(); stale = false }
                 }
             }
             if (s == "completed" || s == "failed" || s == "expired") { LiveSession.clear(key); break }
             if (s == "pending" && System.currentTimeMillis() - started > 130_000L) { status = "expired"; LiveSession.clear(key); break }
+            val now = System.currentTimeMillis()
+            if (s == "delivered") {
+                val quietMs = now - lastFrameMs
+                stale = quietMs > STALE_AFTER_MS
+                // The child device caps a session at 10 minutes on its own; give it a short grace period, then
+                // stop trusting "delivered" even if the server row was never updated.
+                if (quietMs > LOST_AFTER_MS || now - started > HARD_TIMEOUT_MS) { status = "lost"; LiveSession.clear(key); break }
+            }
             delay(2000)
         }
     }
@@ -213,15 +236,23 @@ internal fun LiveScreen(child: ChildRow, familyId: String?, deviceId: String?, k
                     if (f != null) Image(bitmap = f, contentDescription = "${child.name}'s screen", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
                     else Text("Waiting for the first picture…", color = GfColors.Muted, modifier = Modifier.padding(40.dp))
                 }
-                Text("Live" + (frameAt?.let { " · updated " + agoText(it) } ?: ""), color = GfColors.Good, modifier = Modifier.padding(6.dp))
+                if (stale) Text("Connection may have been lost — the picture has not updated in a while.", color = GfColors.Warn, modifier = Modifier.padding(6.dp))
+                else Text("Live" + (frameAt?.let { " · updated " + agoText(it) } ?: ""), color = GfColors.Good, modifier = Modifier.padding(6.dp))
                 FlPill("Stop", modifier = Modifier.fillMaxWidth(), danger = true, onClick = {
+                    // Setting cmdId to null (rather than only clearing local state) cancels the LaunchedEffect
+                    // above right away, since its key changed — otherwise that still-running poll loop would
+                    // overwrite this screen's "completed" state with whatever the server still reports (usually
+                    // still "delivered" for a moment) and the view would flicker back to "Live" for a second.
                     LiveSession.clear(key)
-                    scope.launch { repo.stopLive(familyId, child.id, deviceId); frame = null; status = "completed" }
+                    val stoppingDeviceId = deviceId
+                    cmdId = null; frame = null; status = "completed"; stale = false
+                    scope.launch { repo.stopLive(familyId, child.id, stoppingDeviceId) }
                 })
             } else {
                 if (waiting) Text("Waiting for ${child.name} to allow it…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
                 if (status == "failed") Text("${child.name} said no, or it could not start. You can ask again.", color = GfColors.Warn, modifier = Modifier.padding(6.dp))
                 if (status == "expired") Text("No answer. The Kids app must be open or running on the phone. You can ask again.", color = GfColors.Warn, modifier = Modifier.padding(6.dp))
+                if (status == "lost") Text("The connection to ${child.name}'s phone was lost. You can ask again.", color = GfColors.Warn, modifier = Modifier.padding(6.dp))
                 if (status == "completed") Text("The sharing ended.", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
                 FlPill(if (busy) "Please wait…" else if (waiting) "Asking…" else "Ask to see ${child.name}'s screen", modifier = Modifier.fillMaxWidth(), filled = true, onClick = {
                     if (busy || waiting) return@FlPill
@@ -255,7 +286,7 @@ internal object LiveSession {
  */
 @Composable
 internal fun ActivityLogScreen(child: ChildRow, familyId: String?, repo: ParentRepo, onBack: () -> Unit) {
-    var day by remember { mutableStateOf(LocalDate.now()) }
+    var day by remember { mutableStateOf(LocalDate.now(FamilyZone.current)) }
     var rows by remember(day) { mutableStateOf<List<ActivityRow>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(day) {
@@ -270,8 +301,8 @@ internal fun ActivityLogScreen(child: ChildRow, familyId: String?, repo: ParentR
         Row(verticalAlignment = Alignment.CenterVertically) {
             FlPill("← Earlier", onClick = { day = day.minusDays(1) })
             Spacer(Modifier.width(10.dp))
-            Text(if (day == LocalDate.now()) "Today" else day.toString(), color = GfColors.Ink, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (day < LocalDate.now()) FlPill("Later →", onClick = { day = day.plusDays(1) })
+            Text(if (day == LocalDate.now(FamilyZone.current)) "Today" else day.toString(), color = GfColors.Ink, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (day < LocalDate.now(FamilyZone.current)) FlPill("Later →", onClick = { day = day.plusDays(1) })
         }
         val e = error
         if (e != null) Text(e, color = GfColors.Bad, modifier = Modifier.padding(6.dp))

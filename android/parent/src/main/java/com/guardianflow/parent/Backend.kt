@@ -10,6 +10,21 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
+/**
+ * The family's configured timezone, learned once per app session from the database and cached here, so "today"
+ * means the same thing across this whole app (daily-limit overrides, usage totals, the activity log) as it does
+ * in the database and on the child's own phone — instead of each screen silently defaulting to whichever
+ * timezone this parent's own device happens to be set to, which can disagree with the family's zone (travel, a
+ * misconfigured clock, or a family that spans regions).
+ */
+object FamilyZone {
+    @Volatile var current: ZoneId = ZoneId.systemDefault()
+        private set
+    fun set(id: String?) {
+        current = try { if (id.isNullOrBlank()) ZoneId.systemDefault() else ZoneId.of(id) } catch (e: Exception) { ZoneId.systemDefault() }
+    }
+}
+
 data class Me(val email: String?, val verified: Boolean, val familyId: String?, val familyName: String?, val role: String?)
 data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int?, val locationSharing: Boolean = false)
 data class DeviceRow(
@@ -30,9 +45,9 @@ data class Controls(
 ) {
     val locked: Boolean get() = lockedAt != null
     fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
-    /** Minutes allowed today: a one-day change wins over the weekly schedule. */
+    /** Minutes allowed today, in the family's own timezone (not necessarily this phone's): a one-day change wins over the weekly schedule. */
     fun todayLimit(): Int {
-        val today = LocalDate.now()
+        val today = LocalDate.now(FamilyZone.current)
         return if (todayMinutes != null && todayDate == today.toString()) todayMinutes else weekly[today.dayOfWeek.value - 1]
     }
 }
@@ -194,9 +209,13 @@ class ParentRepo(val client: SupabaseClient) {
     suspend fun liveFrame(familyId: String, childId: String): ApiResult<ByteArray> =
         client.downloadObject("live-view", "$familyId/$childId/frame.jpg", fresh = true)
 
+    /** The family's own configured timezone, read straight from the database (RLS lets any family member read their own family's row). */
+    suspend fun familyTimezone(familyId: String): ApiResult<String?> =
+        client.select("families", "select=timezone&id=eq.$familyId").map { a -> a.objects().firstOrNull()?.str("timezone") }
+
     /** The silent text log: which app was open and what its on-screen title said. No picture is ever part of this. */
     suspend fun activityLog(childId: String, day: LocalDate): ApiResult<List<ActivityRow>> {
-        val from = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
+        val from = day.atStartOfDay(FamilyZone.current).toInstant()
         val to = from.plusSeconds(86_400)
         return client.select(
             "app_activity_log",

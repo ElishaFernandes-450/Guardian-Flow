@@ -18,9 +18,9 @@ object FamilyExport {
         when (val r = repo.client.select(name, query)) { is ApiResult.Ok -> r.value; is ApiResult.Err -> JSONObject().put("error", r.message) }
 
     suspend fun build(repo: ParentRepo, me: Me?): String {
-        val since = LocalDate.now().minusDays(90)
+        val since = LocalDate.now(FamilyZone.current).minusDays(90)
         val root = JSONObject()
-        root.put("exported_on", LocalDate.now().toString())
+        root.put("exported_on", LocalDate.now(FamilyZone.current).toString())
         root.put("about", "A copy of your Guardian Flow family information. Keep it private.")
         root.put("account", JSONObject().put("email", me?.email ?: JSONObject.NULL).put("family", me?.familyName ?: JSONObject.NULL).put("role", me?.role ?: JSONObject.NULL))
         root.put("children", table(repo, "children", "select=id,name,birth_date,daily_limit_minutes,location_sharing_enabled,created_at&order=created_at.asc"))
@@ -38,7 +38,7 @@ object FamilyExport {
     fun share(ctx: Context, json: String) {
         val dir = File(ctx.cacheDir, "exports").also { it.mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, "guardian-flow-data-" + LocalDate.now() + ".json")
+        val file = File(dir, "guardian-flow-data-" + LocalDate.now(FamilyZone.current) + ".json")
         file.writeText(json)
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)

@@ -23,11 +23,20 @@ class GfAdminReceiver : DeviceAdminReceiver() {
         // before the app is gone. Try to tell the family straight away in this same call, not only through
         // WorkManager, which can be delayed by Android and might not get to run in time.
         val appCtx = context.applicationContext
+        // A bare, unstructured coroutine launch gives Android no reason to keep this process alive once this
+        // callback returns — exactly the moment an uninstall is likely to follow. goAsync() asks the system to
+        // keep the broadcast (and so the process) alive briefly so the network call underneath Sync.run has a
+        // real chance to finish; without it, the previous approach could lose the one alert this path exists
+        // to send.
+        val pending = try { goAsync() } catch (e: Exception) { null }
         try {
             CoroutineScope(Dispatchers.IO).launch {
-                try { Sync.run(appCtx) } catch (e: Exception) { /* the scheduled check below still tries */ }
+                try {
+                    kotlinx.coroutines.withTimeoutOrNull(9_000L) { Sync.run(appCtx) }
+                } catch (e: Exception) { /* the scheduled check below still tries */ }
+                finally { try { pending?.finish() } catch (e: Exception) {} }
             }
-        } catch (e: Exception) {}
+        } catch (e: Exception) { try { pending?.finish() } catch (e2: Exception) {} }
         try {
             val req = OneTimeWorkRequestBuilder<PermissionWatcher>().setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build()
             WorkManager.getInstance(appCtx).enqueue(req)

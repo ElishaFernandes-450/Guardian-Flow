@@ -34,6 +34,23 @@ object ChildDeps {
     }
 }
 
+private const val FAMILY_TZ_KEY = "family_tz"
+
+/**
+ * The family's configured timezone, as last learned from the server and cached here, so "today" means the
+ * same thing on this phone as it does in the database and on the parent's dashboard — instead of silently
+ * falling back to whichever timezone this particular device happens to be set to (which can disagree with the
+ * family's own timezone, especially around midnight or when a device's clock/zone is travelling or misconfigured).
+ */
+fun cachedFamilyZone(prefs: SharedPreferences): ZoneId {
+    val id = prefs.getString(FAMILY_TZ_KEY, null) ?: return ZoneId.systemDefault()
+    return try { ZoneId.of(id) } catch (e: Exception) { ZoneId.systemDefault() }
+}
+
+internal fun cacheFamilyZone(prefs: SharedPreferences, zone: ZoneId) {
+    prefs.edit().putString(FAMILY_TZ_KEY, zone.id).apply()
+}
+
 data class Redeemed(val deviceId: String, val pin: String, val expiresAtMs: Long, val childName: String, val familyName: String)
 data class Linked(val deviceId: String, val childId: String, val familyId: String, val childName: String)
 

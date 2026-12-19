@@ -155,8 +155,12 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                 when (val m = repo.me()) {
                     is ApiResult.Ok -> {
                         data.me = m.value
-                        if (m.value.familyId == null) Screen.FamilySetup
-                        else { data.refresh(repo); Screen.Home }
+                        val familyId = m.value.familyId
+                        if (familyId == null) Screen.FamilySetup
+                        else {
+                            (repo.familyTimezone(familyId) as? ApiResult.Ok)?.let { FamilyZone.set(it.value) }
+                            data.refresh(repo); Screen.Home
+                        }
                     }
                     is ApiResult.Err -> if (m.code == "session_ended" || m.httpStatus == 401) { repo.client.signOutLocal(); Screen.Auth } else Screen.Boot
                 }

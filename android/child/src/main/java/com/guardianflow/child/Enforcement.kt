@@ -146,7 +146,22 @@ class UsageTracker(private val ctx: Context) {
                 events.getNextEvent(e)
                 val pkg = e.packageName ?: continue
                 when (e.eventType) {
-                    UsageEvents.Event.MOVE_TO_FOREGROUND -> { resumed[pkg] = e.timeStamp; fg = pkg; fgClass = e.className }
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                        // Only one app can really be in the foreground at a time. If another package is still
+                        // sitting in `resumed` here, its MOVE_TO_BACKGROUND event never arrived — the process
+                        // was killed, crashed, or otherwise dropped without it. Fold its elapsed time into `per`
+                        // now, using this event's own timestamp as the moment it stopped being foreground,
+                        // instead of leaving it in `resumed` to keep accumulating time forever against an app
+                        // that is no longer actually in front (it would otherwise inflate that app's, and the
+                        // day's, usage total on every tick until the day rolls over).
+                        if (resumed.isNotEmpty()) {
+                            resumed.keys.toList().forEach { stuckPkg ->
+                                val s = resumed.remove(stuckPkg) ?: return@forEach
+                                per[stuckPkg] = (per[stuckPkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
+                            }
+                        }
+                        resumed[pkg] = e.timeStamp; fg = pkg; fgClass = e.className
+                    }
                     UsageEvents.Event.MOVE_TO_BACKGROUND -> {
                         val s = resumed.remove(pkg)
                         if (s != null) per[pkg] = (per[pkg] ?: 0L) + (e.timeStamp - s).coerceAtLeast(0L)
@@ -320,7 +335,17 @@ class EnforcementService : Service() {
     @Volatile private var fetching = false
     @Volatile private var forceFetch = false
     @Volatile private var covering = false
-    private val handledCommands = HashSet<String>()
+    // Only needs to remember a command id for the few seconds until the server reflects its new status (the
+    // select above already filters to status=eq.pending, so once that lands the id drops out of the query on
+    // its own). Capped with LinkedHashSet so it cannot grow for the whole, possibly weeks-long, life of this
+    // service.
+    private val handledCommands = object : LinkedHashSet<String>() {
+        override fun add(element: String): Boolean {
+            val added = super.add(element)
+            while (size > HANDLED_COMMANDS_CAP) iterator().apply { next(); remove() }
+            return added
+        }
+    }
     private var tracker: UsageTracker? = null
     @Volatile private var lastLoc: Location? = null
     private var locRegistered = false
@@ -332,7 +357,11 @@ class EnforcementService : Service() {
     private val locListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             val old = lastLoc
-            if (old == null || location.time >= old.time || location.accuracy < old.accuracy) lastLoc = location
+            // A fix is only accepted ahead of a newer one if it is not actually older — otherwise a more
+            // accurate but out-of-order reading could move lastLoc.time backwards, and the upload check below
+            // (ll.time > lastUploadedAt) would then treat a genuinely newer fix that arrives right after as
+            // "already seen" and silently never upload it.
+            if (old == null || location.time >= old.time || (location.accuracy < old.accuracy && location.time >= old.time - 5_000L)) lastLoc = location
         }
         override fun onProviderEnabled(provider: String) {}
         override fun onProviderDisabled(provider: String) {}
@@ -507,7 +536,11 @@ class EnforcementService : Service() {
                 if (now - lastCmd > 6_000L) { lastCmd = now; scope.launch { try { pollCommands() } catch (e: Exception) { /* next time */ } } }
                 val phone = phonePackages()
                 val allowed = alwaysAllowed(phone)
-                val zone = ZoneId.systemDefault()
+                // The family's own configured timezone, not this phone's — otherwise downtime, school time and
+                // the daily limit's "today" could disagree with what the parent set and what the database
+                // enforces, whenever this device's timezone differs from the family's (travel, a misconfigured
+                // clock, or just a family that spans regions).
+                val zone = cachedFamilyZone(prefs)
                 val u = tr.update(zone, allowed)
                 prefs.edit().putLong("enf_tick_ms", now).apply()
                 // Never get in the way of a phone call, a ringing phone or an emergency call.
@@ -589,6 +622,7 @@ class EnforcementService : Service() {
     companion object {
         private const val CHANNEL = "gf_enforce"
         private const val NOTIF_ID = 2001
+        private const val HANDLED_COMMANDS_CAP = 50
 
         fun start(ctx: Context) {
             try { ContextCompat.startForegroundService(ctx, Intent(ctx, EnforcementService::class.java)) } catch (e: Exception) { /* Android refused: the watcher tries again */ }

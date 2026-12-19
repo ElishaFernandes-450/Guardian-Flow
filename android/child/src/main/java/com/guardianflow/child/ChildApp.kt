@@ -415,7 +415,7 @@ private fun HomeScreen(
     var running by remember { mutableStateOf(EnforcementService.isRunning(prefs)) }
     LaunchedEffect(resumeTick) {
         EnforcementService.start(context)
-        view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "")
+        view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "", cachedFamilyZone(prefs))
     }
     LaunchedEffect(Unit) { while (true) { running = EnforcementService.isRunning(prefs); delay(3000) } }
     var detail by remember { mutableStateOf<String?>(null) }

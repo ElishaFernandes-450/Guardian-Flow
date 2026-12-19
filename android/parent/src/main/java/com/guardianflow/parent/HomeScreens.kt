@@ -427,7 +427,7 @@ private fun ScreenTimeTab(
     val devices = data.devices.filter { it.childId == child.id }
     val device = devices.firstOrNull { it.isActive } ?: devices.firstOrNull { it.isPending }
     var apps by remember(child.id, data.tick) { mutableStateOf<List<UsageApp>?>(null) }
-    LaunchedEffect(child.id, data.tick) { apps = repo.usageForDay(child.id, LocalDate.now()).orNull() }
+    LaunchedEffect(child.id, data.tick) { apps = repo.usageForDay(child.id, LocalDate.now(FamilyZone.current)).orNull() }
     val total = apps?.sumOf { it.seconds } ?: 0
 
     Column(
@@ -752,7 +752,7 @@ internal fun BackRow(onBack: () -> Unit) {
 
 @Composable
 internal fun DetailScreen(child: ChildRow, data: AppData, repo: ParentRepo, onBack: () -> Unit) {
-    val today = LocalDate.now()
+    val today = LocalDate.now(FamilyZone.current)
     var week by remember(child.id, data.tick) { mutableStateOf<List<DayTotal>?>(null) }
     var apps by remember(child.id, data.tick) { mutableStateOf<List<UsageApp>?>(null) }
     LaunchedEffect(child.id, data.tick) {

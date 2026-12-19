@@ -31,10 +31,13 @@ fun durText(m: Int): String {
 }
 
 /** Each lookup is allowed to fail on its own; the screen then shows what it could read. */
-suspend fun ChildRepo.supervisedView(childId: String, deviceId: String): SupervisedView? {
+suspend fun ChildRepo.supervisedView(childId: String, deviceId: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): SupervisedView? {
     if (childId.isBlank()) return null
     val c = (client.select("child_controls", "select=*&child_id=eq.$childId") as? ApiResult.Ok)?.value?.optJSONObject(0)
-    val today = LocalDate.now()
+    // The family's own timezone (passed in by the caller, cached from the server), not necessarily this
+    // phone's — so "today" here lines up with the daily limit enforced in Enforcement.kt and with what was
+    // actually uploaded to app_usage_daily, instead of silently defaulting to this device's own zone.
+    val today = LocalDate.now(zone)
     var daily: Int? = null
     var down: String? = null
     var school: String? = null

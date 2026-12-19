@@ -33,7 +33,11 @@ class DeviceWatchWorker(private val ctx: Context, params: WorkerParameters) : Co
             if (!client.hasSession) return Result.success()
             val repo = ParentRepo(client)
             val r = repo.devices()
-            if (r !is ApiResult.Ok) return Result.retry()
+            // This is a PeriodicWorkRequest (runs every 15 minutes). Result.retry() is meant for one-off work —
+            // WorkManager does not document reliable behaviour for retrying a periodic request, and it can
+            // distort the timing of the next real run instead of cleanly falling back to it. A transient
+            // failure here just waits for that next scheduled tick 15 minutes later.
+            if (r !is ApiResult.Ok) return Result.success()
             val now = System.currentTimeMillis()
             val state = ctx.getSharedPreferences("gf_parent_watch", Context.MODE_PRIVATE)
             val editor = state.edit()
@@ -54,7 +58,7 @@ class DeviceWatchWorker(private val ctx: Context, params: WorkerParameters) : Co
                 editor.putBoolean("bad_${d.id}", concerning)
             }
             editor.apply()
-        } catch (e: Exception) { return Result.retry() }
+        } catch (e: Exception) { return Result.success() }
         return Result.success()
     }
 

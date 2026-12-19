@@ -103,7 +103,9 @@ internal fun TimeLimitsScreen(child: ChildRow, c: Controls, save: (JSONObject) -
         var on by remember { mutableStateOf(c.todayLimit() < 1440) }
         var mins by remember { mutableIntStateOf(c.todayLimit().coerceAtMost(1440)) }
         FlSheet("Today", "Changes made here won't affect the weekly schedule", onCancel = { sheet = null }, onDone = {
-            save(JSONObject().put("today_limit_minutes", if (on) mins else 1440).put("today_limit_date", LocalDate.now().toString()))
+            // The family's own timezone, not this parent phone's — this date is compared against the child
+            // device's own "today" (also in the family's timezone) to decide whether the override still applies.
+            save(JSONObject().put("today_limit_minutes", if (on) mins else 1440).put("today_limit_date", LocalDate.now(FamilyZone.current).toString()))
             sheet = null
         }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -161,7 +163,7 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
     var usageL by remember(child.id) { mutableStateOf(usage) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(child.id, reload) {
-        val u = repo.usageForDay(child.id, LocalDate.now()); if (u is ApiResult.Ok) usageL = u.value
+        val u = repo.usageForDay(child.id, LocalDate.now(FamilyZone.current)); if (u is ApiResult.Ok) usageL = u.value
         val a = repo.installedApps(child.id); if (a is ApiResult.Ok) apps = a.value else error = (a as? ApiResult.Err)?.message
         val r = repo.appRules(child.id); if (r is ApiResult.Ok) rules = r.value
     }

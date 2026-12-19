@@ -48,8 +48,11 @@ object Sync {
             return SyncOutcome.Failed
         }
         prefs.edit().putLong("last_sync_ms", System.currentTimeMillis()).apply()
+        // Cache the family's real timezone (when reachable) so Enforcement.kt and the home screen can use the
+        // same "today" as the database and the parent's dashboard, even on a sync cycle where Usage access
+        // happens to be off and this value wouldn't otherwise be fetched.
+        val zone = deps.repo.timezone()?.also { cacheFamilyZone(prefs, it) } ?: cachedFamilyZone(prefs)
         if (PermissionChecks.isGranted(ctx, Perm.USAGE_ACCESS, admin)) {
-            val zone = deps.repo.timezone() ?: java.time.ZoneId.systemDefault()
             val rows = UsageCollector.collect(
                 ctx, zone, prefs.getString("family_id", "") ?: "", prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "",
             )
@@ -82,7 +85,11 @@ class PermissionWatcher(private val ctx: Context, params: WorkerParameters) : Co
         val missing = PermissionChecks.missingRequired(ctx, ComponentName(ctx, GfAdminReceiver::class.java))
         if (missing.isNotEmpty()) notify(ctx, missing.joinToString { it.title })
         EnforcementService.start(ctx)
-        return try { Sync.run(ctx); Result.success() } catch (e: Exception) { Result.retry() }
+        // This worker is scheduled as a PeriodicWorkRequest (every 15 minutes). Result.retry() is meant for
+        // one-off work — WorkManager does not document reliable behaviour for retrying a periodic request, and
+        // it can distort the timing of the next real run instead of cleanly falling back to it. A transient
+        // failure here just waits for that next scheduled tick 15 minutes later.
+        return try { Sync.run(ctx); Result.success() } catch (e: Exception) { Result.success() }
     }
 
     companion object {
