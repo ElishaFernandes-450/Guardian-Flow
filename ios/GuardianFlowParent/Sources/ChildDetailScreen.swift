@@ -83,6 +83,12 @@ struct ChildDetailScreen: View {
                 Button("Add a phone") { addingPhone = true }
             }
 
+            Section {
+                NavigationLink("View activity log") {
+                    ActivityLogScreen(client: client, child: child)
+                }
+            }
+
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
