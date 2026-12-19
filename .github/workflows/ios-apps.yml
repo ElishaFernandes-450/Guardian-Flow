@@ -1,0 +1,79 @@
+name: Guardian Flow iOS apps
+
+# Builds both iPhone apps for the iOS Simulator and runs the shared GFCore unit tests.
+# No secrets are used here and no code signing happens — a Simulator build doesn't need Apple
+# Developer account at all. That account (or a Mac with Xcode) only becomes necessary later, to
+# actually install a build onto a real iPhone. See ios/project.yml for why signing is switched
+# off for now.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-apps.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-apps.yml"
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the Xcode version this runner defaults to
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Guardian-Flow.xcodeproj from project.yml
+        run: xcodegen generate
+
+      - name: Check the two server settings are present (never prints the key)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ]; then echo "SUPABASE_URL: set, host=$(echo "$SUPABASE_URL" | sed -E 's#^https://([^/]+).*#\1#')"; else echo "SUPABASE_URL: MISSING"; fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then k="$SUPABASE_ANON_KEY"; case "$k" in eyJ*) t=jwt-style;; sb_publishable_*) t=publishable;; sb_secret_*) t=SECRET-KEY-WRONG;; *) t=unknown;; esac; echo "SUPABASE_ANON_KEY: set, type=$t, length=${#k}"; else echo "SUPABASE_ANON_KEY: MISSING"; fi
+
+      - name: Fill in the public server address (same two values the Android apps use)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          for plist in GuardianFlowParent/Info.plist GuardianFlowChild/Info.plist; do
+            if [ -n "$SUPABASE_URL" ]; then
+              /usr/libexec/PlistBuddy -c "Set :GF_SUPABASE_URL $SUPABASE_URL" "$plist"
+            fi
+            if [ -n "$SUPABASE_ANON_KEY" ]; then
+              /usr/libexec/PlistBuddy -c "Set :GF_SUPABASE_ANON_KEY $SUPABASE_ANON_KEY" "$plist"
+            fi
+          done
+
+      - name: Unit tests for the shared GFCore package
+        working-directory: ios/Packages/GFCore
+        run: swift test
+
+      - name: Build GuardianFlowParent for the Simulator
+        run: |
+          xcodebuild build \
+            -project Guardian-Flow.xcodeproj \
+            -scheme GuardianFlowParent \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build GuardianFlowChild for the Simulator
+        run: |
+          xcodebuild build \
+            -project Guardian-Flow.xcodeproj \
+            -scheme GuardianFlowChild \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO

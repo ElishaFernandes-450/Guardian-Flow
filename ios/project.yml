@@ -1,0 +1,78 @@
+# Read by XcodeGen (https://github.com/yonaskolb/XcodeGen) to produce Guardian-Flow.xcodeproj.
+# We keep the generated .xcodeproj out of git (it's large, binary-ish, and merges badly) and
+# regenerate it every time, in CI and locally, the same way `gradle` regenerates Android's build
+# output from source instead of committing it.
+name: Guardian-Flow
+options:
+  bundleIdPrefix: com.guardianflow
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  GFCore:
+    path: Packages/GFCore
+
+targets:
+  GuardianFlowParent:
+    type: application
+    platform: iOS
+    sources:
+      - path: GuardianFlowParent/Sources
+    dependencies:
+      - package: GFCore
+    info:
+      path: GuardianFlowParent/Info.plist
+      properties:
+        CFBundleDisplayName: Guardian Flow
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.guardianflow.parent
+        PRODUCT_NAME: GuardianFlowParent
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_STYLE: Automatic
+        # CI builds for the Simulator only for now (see .github/workflows/ios-apps.yml) — no
+        # signing identity is needed for that, so this is harmless until a real device/TestFlight
+        # build is set up with a paid Apple Developer account.
+        CODE_SIGNING_ALLOWED: false
+
+  GuardianFlowChild:
+    type: application
+    platform: iOS
+    sources:
+      - path: GuardianFlowChild/Sources
+    dependencies:
+      - package: GFCore
+    info:
+      path: GuardianFlowChild/Info.plist
+      properties:
+        CFBundleDisplayName: Guardian Flow Kids
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.guardianflow.child
+        PRODUCT_NAME: GuardianFlowChild
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGNING_ALLOWED: false
+
+schemes:
+  GuardianFlowParent:
+    build:
+      targets:
+        GuardianFlowParent: all
+    test:
+      config: Debug
+  GuardianFlowChild:
+    build:
+      targets:
+        GuardianFlowChild: all
+    test:
+      config: Debug

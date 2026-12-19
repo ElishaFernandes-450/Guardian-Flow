@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Used to scan the QR code shown on your child's phone when you add it. You can always type the code instead.</string>
+	<!-- Both values are public by design (protected by the database's row-level security instead
+	     of secrecy) and are filled in at build time by CI — see .github/workflows/ios-apps.yml.
+	     There is never a service-role / secret key here. Placeholders below are replaced before
+	     every build, including local ones, so they are never shipped as-is. -->
+	<key>GF_SUPABASE_URL</key>
+	<string>YOUR-SUPABASE-URL</string>
+	<key>GF_SUPABASE_ANON_KEY</key>
+	<string>YOUR-SUPABASE-ANON-KEY</string>
+</dict>
+</plist>
