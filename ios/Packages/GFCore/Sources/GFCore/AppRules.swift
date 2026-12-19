@@ -15,6 +15,9 @@ public struct AppRule: Equatable {
     public let packageId: String
     public let rule: String
     public let minutes: Int?
+    public init(packageId: String, rule: String, minutes: Int?) {
+        self.packageId = packageId; self.rule = rule; self.minutes = minutes
+    }
 }
 
 public extension ParentFamily {
