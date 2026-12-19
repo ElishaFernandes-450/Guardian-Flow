@@ -1,32 +1,49 @@
-# Guardian Flow — iPhone apps (early skeleton)
+# Guardian Flow — iPhone apps
 
-This is a starting skeleton, not the finished iOS apps. It proves the pipeline works end to
-end — real Swift code, real unit tests, a real CI build for the Simulator — but it is nowhere
-near matching the Android apps yet.
+Real Swift code, real unit tests, a real CI build for the Simulator, matching the Android apps
+closely on the parent side. Not released anywhere — see "The one real blocker" below.
 
 ## What's here
-- `Packages/GFCore` — a Swift package with the same pure rules as Android's `core` module:
-  pairing codes (`PairingRules`), friendly error text (`ErrorText`), and the two public server
-  settings (`SupabaseConfig`). Has unit tests mirroring Android's `PairingRulesTest`.
-- `GuardianFlowParent` — the parent app. Right now: one screen that shows whether it's
-  connected to the server. No sign-in, no adding a child's phone, no controls yet.
-- `GuardianFlowChild` — the kids app. Right now: one screen to type in a pairing code (no
-  camera/QR scanning yet). Not actually wired up to the server yet.
+
+- `Packages/GFCore` — a Swift package mirroring Android's `core` + parent-side `Backend.kt`
+  logic: pairing rules, the Supabase client (sessions, refresh-on-401, error text), child
+  pairing/redeem, and the full parent-side feature set below. 93 unit tests against a scripted
+  fake network — no real network calls in tests.
+- `GuardianFlowParent` — the parent app. Sign-in, family/children, adding a phone (code +
+  QR + PIN approval), and per-child: lock/bonus time/daily limit/location sharing, rename or
+  remove a phone, screen time (chart + per-app), the activity log, per-app rules
+  (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
+  contacts, live screen (watch the child's screen), quick access codes, family members/invites,
+  signed-in sessions, and phone-unlock (TOTP) recovery setup.
+- `GuardianFlowChild` — the kids app. Pairing only so far: type the code, or scan the QR code
+  shown on the parent's screen (falls back to typing if there's no camera or the permission is
+  declined), wait for parent approval, and an honest privacy notice. No enforcement yet — see
+  below.
 - `project.yml` — read by [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate
   `Guardian-Flow.xcodeproj`. The generated project is not committed to git (same idea as not
   committing Android's Gradle build output) — CI regenerates it on every run.
 - `../.github/workflows/ios-apps.yml` — builds both apps for the iOS **Simulator** and runs the
   GFCore tests. No code signing, no Apple Developer account needed for this.
 
-## What's not here yet
-Everything else: real sign-in, the actual pairing/add-a-phone flow talking to Supabase, the
-parent control screens (bonus time, limits, schedules, location, live screen, etc.), and on the
-Kids app side: QR scanning, enforcement, the lock screen, activity log. iOS has its own rules
-for what a parental-control app is allowed to do (Apple's Screen Time / Family Controls
-framework is the realistic path for a lot of this, separate from anything Android-specific),
-so each of those needs its own look before being built, not a straight copy of the Android code.
+## What's on hold: Kids-app enforcement
 
-## The one real blocker: getting a build onto an actual iPhone
+The Kids app does not lock the phone, block or limit apps, or collect the activity log yet.
+Android does this with its own Accessibility Service; iOS has no equivalent — the only real path
+is Apple's **Family Controls** system (Screen Time API: FamilyControls, ManagedSettings,
+DeviceActivity), and that has two requirements that are outside what code alone can solve:
+
+1. The child's iPhone has to be in the parent's **Apple Family Sharing** group, with Apple's own
+   parent/guardian approval flow on the child's device — Guardian Flow's own QR/PIN pairing
+   doesn't satisfy this part; it's a separate, Apple-controlled link.
+2. **Publishing** the app (even privately, not just a Simulator build) needs a request to Apple
+   for the `com.apple.developer.family-controls` (Distribution) entitlement. Approval time
+   varies from days to over a month and isn't guaranteed.
+
+Decision (2026-12-19): hold off on building this until there's a plan for Family Sharing +
+the Apple approval request. Everything else keeps being built in the meantime.
+
+## The one real blocker for a real device: getting a build onto an actual iPhone
+
 A Simulator build (what CI does today) needs no Apple account at all. Getting a build running
 on a real, physical iPhone does — one of:
 - An Apple Developer account ($99/year), which lets CI sign builds for real devices and
