@@ -57,7 +57,7 @@ public actor ParentFamily {
     public init(client: SupabaseClient) { self.client = client }
 
     public func me() async -> ApiResult<Me> {
-        (await client.rpc("get_my_context")).flatMapResult { value in
+        (await client.rpc("get_my_context")).map { value in
             guard let j = value as? [String: Any] else { throw DecodeError.malformed }
             return Me(email: j["email"] as? String,
                       verified: (j["email_verified"] as? Bool) ?? false,
@@ -83,7 +83,7 @@ public actor ParentFamily {
 
     public func children() async -> ApiResult<[ChildRow]> {
         (await client.select(table: "children", query: "select=id,name,daily_limit_minutes,location_sharing_enabled&order=created_at.asc"))
-            .flatMapResult { rows in
+            .map { rows in
                 try rows.map { row -> ChildRow in
                     guard let o = row as? [String: Any], let id = o["id"] as? String, let name = o["name"] as? String else {
                         throw DecodeError.malformed
@@ -114,7 +114,7 @@ public actor ParentFamily {
 
     public func devices() async -> ApiResult<[DeviceRow]> {
         (await client.select(table: "devices", query: "select=id,child_id,name,status,approved_at,pending_expires_at&status=neq.revoked&order=created_at.asc"))
-            .flatMapResult { rows in
+            .map { rows in
                 let now = Date()
                 return try rows.compactMap { row -> DeviceRow? in
                     guard let o = row as? [String: Any],
@@ -152,7 +152,7 @@ public actor ParentFamily {
     /// `ok == true` when approved. Otherwise `error` is a short word and `attemptsLeft` may be set.
     public func approve(deviceId: String, pin: String) async -> ApiResult<Approval> {
         (await client.rpc("approve_device_pairing", args: ["p_device_id": deviceId, "p_pin": pin]))
-            .flatMapResult { value in
+            .map { value in
                 guard let o = value as? [String: Any] else { throw DecodeError.malformed }
                 return Approval(ok: (o["ok"] as? Bool) ?? false,
                                  error: o["error"] as? String,
