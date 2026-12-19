@@ -101,8 +101,8 @@ final class ChildControlsTests: XCTestCase {
         let calls = await transport.calls
         let first = try? JSONSerialization.jsonObject(with: calls[0].request.httpBody!) as? [String: Any]
         let second = try? JSONSerialization.jsonObject(with: calls[1].request.httpBody!) as? [String: Any]
-        XCTAssertEqual(first??["daily_limit_minutes"] as? Int, 90)
-        XCTAssertTrue((second??["daily_limit_minutes"]) is NSNull)
+        XCTAssertEqual(first?["daily_limit_minutes"] as? Int, 90)
+        XCTAssertTrue((second?["daily_limit_minutes"]) is NSNull)
     }
 
     func testSetLocationSharingSendsBoolean() async {
@@ -113,7 +113,7 @@ final class ChildControlsTests: XCTestCase {
 
         let calls = await transport.calls
         let json = try? JSONSerialization.jsonObject(with: calls[0].request.httpBody!) as? [String: Any]
-        XCTAssertEqual(json??["location_sharing_enabled"] as? Bool, true)
+        XCTAssertEqual(json?["location_sharing_enabled"] as? Bool, true)
     }
 
     func testRenameDeviceTrimsWhitespace() async {
@@ -124,6 +124,6 @@ final class ChildControlsTests: XCTestCase {
 
         let calls = await transport.calls
         let json = try? JSONSerialization.jsonObject(with: calls[0].request.httpBody!) as? [String: Any]
-        XCTAssertEqual(json??["name"] as? String, "Alex's iPhone")
+        XCTAssertEqual(json?["name"] as? String, "Alex's iPhone")
     }
 }
