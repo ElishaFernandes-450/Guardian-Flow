@@ -19,6 +19,8 @@ public enum ApiResult<T> {
     }
 }
 
+extension ApiResult: Equatable where T: Equatable {}
+
 /// Turns backend error codes into plain sentences. Pure code, covered by unit tests.
 /// Mirrors the Android `ErrorText.friendly` word for word, so the same server response
 /// reads the same way on either phone.

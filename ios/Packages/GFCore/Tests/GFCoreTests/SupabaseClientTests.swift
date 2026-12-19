@@ -1,33 +1,11 @@
 import XCTest
 @testable import GFCore
 
-/// A canned-response stand-in for the network, so these tests exercise SupabaseClient's real
-/// logic (session saving, 401-triggers-refresh-then-retry, error mapping) without making an
-/// actual HTTP call.
-private actor StubTransport: HTTPTransport {
-    struct Call { let request: URLRequest }
-
-    /// One scripted response per call, in order. If calls outrun the script, the last entry repeats.
-    private let script: [(status: Int, body: String)]
-    private(set) var calls: [Call] = []
-    private var index = 0
-
-    init(_ script: [(status: Int, body: String)]) { self.script = script }
-
-    func send(_ request: URLRequest) async -> (status: Int, body: Data)? {
-        calls.append(Call(request: request))
-        let i = min(index, script.count - 1)
-        index += 1
-        let entry = script[i]
-        return (entry.status, Data(entry.body.utf8))
-    }
-}
-
-private let testConfig = SupabaseConfig(url: "https://example.supabase.co", anonKey: String(repeating: "a", count: 40))
+let testConfig = SupabaseConfig(url: "https://example.supabase.co", anonKey: String(repeating: "a", count: 40))
 
 final class SupabaseClientTests: XCTestCase {
     func testSignInSavesSessionOnSuccess() async {
-        let transport = StubTransport([(200, #"{"access_token":"tok1","refresh_token":"ref1","user":{"id":"u1"}}"#)])
+        let transport = ScriptedTransport([(200, #"{"access_token":"tok1","refresh_token":"ref1","user":{"id":"u1"}}"#)])
         let store = InMemorySessionStore()
         let client = SupabaseClient(cfg: testConfig, store: store, transport: transport)
 
@@ -40,7 +18,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testSignInMapsBadCredentialsToFriendlyMessage() async {
-        let transport = StubTransport([(400, #"{"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#)])
+        let transport = ScriptedTransport([(400, #"{"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#)])
         let store = InMemorySessionStore()
         let client = SupabaseClient(cfg: testConfig, store: store, transport: transport)
 
@@ -53,7 +31,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testAuthedCallWithNoSessionFailsWithoutNetworkCall() async {
-        let transport = StubTransport([(200, "[]")])
+        let transport = ScriptedTransport([(200, "[]")])
         let store = InMemorySessionStore() // no accessToken set
         let client = SupabaseClient(cfg: testConfig, store: store, transport: transport)
 
@@ -68,7 +46,7 @@ final class SupabaseClientTests: XCTestCase {
 
     func testExpiredTokenTriggersRefreshThenRetries() async {
         // 1st call: 401 (expired). 2nd call: refresh succeeds. 3rd call: the retried original request succeeds.
-        let transport = StubTransport([
+        let transport = ScriptedTransport([
             (401, #"{"error_code":"invalid_token"}"#),
             (200, #"{"access_token":"tok2","refresh_token":"ref2","user":{"id":"u1"}}"#),
             (200, #"[{"id":"c1"}]"#),
@@ -88,7 +66,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testRefreshFailureEndsSessionRatherThanLoopingForever() async {
-        let transport = StubTransport([
+        let transport = ScriptedTransport([
             (401, #"{"error_code":"invalid_token"}"#),
             (400, #"{"error_code":"invalid_grant"}"#), // refresh itself rejected
         ])
@@ -107,7 +85,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testNotConfiguredFailsWithoutAnyNetworkCall() async {
-        let transport = StubTransport([(200, "{}")])
+        let transport = ScriptedTransport([(200, "{}")])
         let unconfigured = SupabaseConfig(url: "https://YOUR-PROJECT.supabase.co", anonKey: "YOUR-ANON-KEY")
         let store = InMemorySessionStore()
         store.accessToken = "whatever"
@@ -122,7 +100,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testSignOutClearsLocalSessionEvenWithoutAccessToken() async {
-        let transport = StubTransport([(200, "{}")])
+        let transport = ScriptedTransport([(200, "{}")])
         let store = InMemorySessionStore()
         let client = SupabaseClient(cfg: testConfig, store: store, transport: transport)
 
@@ -133,7 +111,7 @@ final class SupabaseClientTests: XCTestCase {
     }
 
     func testRequestSendsApiKeyAndBearerHeaders() async {
-        let transport = StubTransport([(200, #"[{"id":"c1"}]"#)])
+        let transport = ScriptedTransport([(200, #"[{"id":"c1"}]"#)])
         let store = InMemorySessionStore()
         store.accessToken = "my-token"
         let client = SupabaseClient(cfg: testConfig, store: store, transport: transport)
