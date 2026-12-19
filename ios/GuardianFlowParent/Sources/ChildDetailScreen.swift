@@ -84,6 +84,9 @@ struct ChildDetailScreen: View {
             }
 
             Section {
+                NavigationLink("View screen time") {
+                    UsageScreen(client: client, child: child)
+                }
                 NavigationLink("View activity log") {
                     ActivityLogScreen(client: client, child: child)
                 }
