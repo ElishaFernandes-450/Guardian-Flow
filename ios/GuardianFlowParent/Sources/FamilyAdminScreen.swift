@@ -5,6 +5,7 @@ import GFCore
 /// Mirrors Android's family-members / invites / sessions screens.
 struct FamilyAdminScreen: View {
     let client: SupabaseClient
+    let familyId: String
     private var family: ParentFamily { ParentFamily(client: client) }
 
     @State private var members: [FamilyMember] = []
@@ -56,6 +57,12 @@ struct FamilyAdminScreen: View {
                         .swipeActions(edge: .trailing) {
                             Button("Cancel", role: .destructive) { cancelInvite(invite) }
                         }
+                    }
+                }
+
+                Section {
+                    NavigationLink("Phone-unlock recovery") {
+                        RecoveryScreen(client: client, familyId: familyId)
                     }
                 }
 

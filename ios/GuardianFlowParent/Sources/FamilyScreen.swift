@@ -59,7 +59,7 @@ struct FamilyScreen: View {
 
             Section {
                 NavigationLink("Family & account") {
-                    FamilyAdminScreen(client: client)
+                    FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
                 }
                 Button("Sign out", role: .destructive) {
                     Task { _ = await client.signOut() }
