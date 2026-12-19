@@ -54,7 +54,7 @@ struct ChildDetailScreen: View {
             Section("Location") {
                 Toggle("Share \(child.name)'s location", isOn: $locationSharing)
                     .disabled(busy)
-                    .onChange(of: locationSharing) { _, newValue in setLocationSharing(newValue) }
+                    .onChange(of: locationSharing) { newValue in setLocationSharing(newValue) }
             }
 
             Section("Phones") {
