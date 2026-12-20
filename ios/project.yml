@@ -34,6 +34,7 @@ targets:
         # server settings before building - same two values the Android apps use.
         GF_SUPABASE_URL: YOUR-SUPABASE-URL
         GF_SUPABASE_ANON_KEY: YOUR-SUPABASE-ANON-KEY
+        NSFaceIDUsageDescription: "Used to unlock the app with your face, instead of typing your app PIN each time."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.guardianflow.parent

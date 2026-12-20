@@ -20,6 +20,8 @@
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Used to scan the QR code shown on your child's phone when you add it. You can always type the code instead.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Used to unlock the app with your face, instead of typing your app PIN each time.</string>
 	<!-- Both values are public by design (protected by the database's row-level security instead
 	     of secrecy) and are filled in at build time by CI — see .github/workflows/ios-apps.yml.
 	     There is never a service-role / secret key here. Placeholders below are replaced before

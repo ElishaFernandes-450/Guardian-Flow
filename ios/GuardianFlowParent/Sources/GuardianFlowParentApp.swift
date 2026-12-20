@@ -10,38 +10,80 @@ struct GuardianFlowParentApp: App {
     }
 }
 
-/// Picks sign-in or the home screen, the same way the Android app's `MainActivity` does, based
-/// on whether a session is already stored.
+/// Picks sign-in, the lock screen, or the home screen, the same way the Android app's
+/// `MainActivity` + `AppLock` do, based on whether a session is already stored and whether the
+/// app is currently locked.
 struct RootScreen: View {
     private let client = SupabaseClient(
         cfg: SupabaseConfig.fromInfoPlist(),
         store: KeychainSessionStore(name: "parent")
     )
     @State private var signedIn: Bool?
+    @StateObject private var appLock = AppLock.shared
+    private let lock = LockSettings()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// False when neither a PIN nor Face ID/Touch ID is set up — there would be nothing to
+    /// unlock with, so there is no point locking (Android has a one-time rough edge here where it
+    /// locks anyway on the very first launch with no way in but a full sign-out; this skips that).
+    private var hasLockMethod: Bool { lock.hasPin || (lock.biometric && biometricStatus() == "ready") }
 
     var body: some View {
         Group {
             if let signedIn {
                 if signedIn {
-                    HomeScreen(client: client)
+                    if appLock.locked {
+                        LockScreen(onSignOutToPassword: {
+                            Task { _ = await client.signOut(scope: "local"); appLock.unlock(); self.signedIn = false }
+                        })
+                    } else {
+                        HomeScreen(client: client)
+                            // Any real touch anywhere in the home screen counts as activity, so the
+                            // idle timer resets — same idea as Android's AppLock.touch() being called
+                            // from a global touch listener.
+                            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in appLock.touch() })
+                    }
                 } else {
-                    SignInScreen(client: client, onSignedIn: { self.signedIn = true })
+                    SignInScreen(client: client, onSignedIn: {
+                        self.signedIn = true
+                        appLock.started = true
+                        appLock.locked = hasLockMethod
+                    })
                 }
             } else {
                 ProgressView()
             }
         }
         .task {
-            signedIn = await client.hasSession
+            let has = await client.hasSession
+            signedIn = has
+            if has {
+                appLock.started = true
+                appLock.locked = hasLockMethod
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            guard signedIn == true, appLock.started, !appLock.locked, hasLockMethod else { return }
+            switch phase {
+            case .background:
+                // Unlike Android, iOS has no way to tell "the screen turned off" apart from
+                // "switched to another app" — both show up as the same .background transition. So
+                // this one setting governs both here; the idle timeout below is what still locks
+                // things after a screen-off if this is left off.
+                if lock.lockOnLeave { appLock.locked = true }
+            case .active:
+                if PinRules.idleExpired(idleMs: appLock.idleMs(), timeoutMinutes: lock.timeoutMin) {
+                    appLock.locked = true
+                }
+            default: break
+            }
         }
     }
 }
 
 /// First real screen of the iPhone Parent app once signed in: the family's children, adding a
-/// child, and adding/approving a child's phone (see FamilyScreen.swift). Everything else — the
-/// actual control screens (limits, schedules, location, live screen, lock) — is not built yet,
-/// the same ones already shipped on Android (ControlScreens.kt, HomeScreens.kt, LiveScreens.kt,
-/// SecurityScreens.kt).
+/// child, adding/approving a child's phone, and every control screen Android ships (limits,
+/// schedules, location, live screen, security) — see FamilyScreen.swift and friends.
 struct HomeScreen: View {
     let client: SupabaseClient
 
@@ -52,64 +94,108 @@ struct HomeScreen: View {
     }
 }
 
-/// Email/password sign-in, talking to the real server. Matches Android's sign-in behaviour
-/// (AccountFlows.kt): the same server error becomes the same plain sentence on either phone.
+/// Email/password sign-in and account creation, talking to the real server. Matches Android's
+/// `AuthScreen` (AccountFlows.kt / ParentApp.kt): the same server error becomes the same plain
+/// sentence on either phone, and two-step login is asked for here, right after a correct password.
 struct SignInScreen: View {
     let client: SupabaseClient
     let onSignedIn: () -> Void
+    private var family: ParentFamily { ParentFamily(client: client) }
 
+    @State private var creating = false
     @State private var email = ""
     @State private var password = ""
     @State private var error: String?
+    @State private var good = false
     @State private var working = false
+    @State private var showForgot = false
+    @State private var mfaFactor: MfaFactor?
 
     private var canSubmit: Bool {
-        !working && email.contains("@") && password.count >= 6
+        !working && email.contains("@") && email.contains(".") && password.count >= 8
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                Image(systemName: "shield.checkerboard")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-                Text("Sign in")
-                    .font(.title2.bold())
+            if let mfaFactor {
+                MfaChallengeScreen(
+                    client: client, factor: mfaFactor,
+                    onDone: { self.mfaFactor = nil; onSignedIn() },
+                    onCancel: { self.mfaFactor = nil; Task { _ = await client.signOut(scope: "local") } }
+                )
+            } else {
+                VStack(spacing: 16) {
+                    Image(systemName: "shield.checkerboard")
+                        .font(.system(size: 56))
+                        .foregroundStyle(.tint)
+                    Text(creating ? "Create your account" : "Sign in")
+                        .font(.title2.bold())
+                    Text(creating ? "For the parent. Your children's phones join later." : "Welcome back.")
+                        .foregroundStyle(.secondary)
 
-                TextField("Email", text: $email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding()
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    TextField("Email", text: $email)
+                        .textContentType(.username)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding()
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
 
-                SecureField("Password", text: $password)
-                    .textContentType(.password)
-                    .padding()
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    SecureField("Password (8 or more)", text: $password)
+                        .textContentType(creating ? .newPassword : .password)
+                        .padding()
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
 
-                if let error {
-                    Text(error).foregroundStyle(.red).font(.footnote).multilineTextAlignment(.center)
-                }
+                    if let error {
+                        Text(error).foregroundStyle(good ? .green : .red).font(.footnote).multilineTextAlignment(.center)
+                    }
 
-                Button(working ? "Signing in…" : "Sign in") {
-                    working = true
-                    error = nil
-                    Task {
-                        let result = await client.signIn(email: email, password: password)
-                        working = false
-                        switch result {
-                        case .ok: onSignedIn()
-                        case .err(_, let message, _): error = message
+                    Button(working ? "Please wait…" : (creating ? "Create account" : "Sign in")) {
+                        working = true
+                        error = nil
+                        Task {
+                            if creating {
+                                switch await client.signUp(email: email, password: password) {
+                                case .ok(.signedIn): working = false; onSignedIn()
+                                case .ok(.needsEmailConfirmation):
+                                    working = false; good = true; creating = false
+                                    error = "Almost done. If \(email.trimmingCharacters(in: .whitespaces)) is a new email, we sent a message there. Open it, tap the link to confirm, then sign in here. If you already have an account with this email, no message is sent. Just sign in."
+                                case .err(_, let message, _): working = false; good = false; error = message
+                                }
+                            } else {
+                                switch await client.signIn(email: email, password: password) {
+                                case .ok:
+                                    switch await family.verifiedFactor() {
+                                    case .ok(let factor):
+                                        working = false
+                                        if let factor { mfaFactor = factor } else { onSignedIn() }
+                                    case .err(_, let message, _):
+                                        working = false; good = false; error = message
+                                        _ = await client.signOut(scope: "local")
+                                    }
+                                case .err(_, let message, _): working = false; good = false; error = message
+                                }
+                            }
                         }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmit)
+
+                    Button(creating ? "I already have an account" : "Create a new account") {
+                        creating.toggle(); error = nil
+                    }
+                    if !creating {
+                        Button("Forgot password?") { showForgot = true; error = nil }
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSubmit)
+                .padding(.horizontal, 24)
+                .navigationTitle("Guardian Flow")
+                .sheet(isPresented: $showForgot) {
+                    NavigationStack {
+                        ForgotPasswordScreen(client: client, startEmail: email, onSignedIn: { showForgot = false; onSignedIn() })
+                    }
+                }
             }
-            .padding(.horizontal, 24)
-            .navigationTitle("Guardian Flow")
         }
     }
 }

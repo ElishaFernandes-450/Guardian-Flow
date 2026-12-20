@@ -61,6 +61,9 @@ struct FamilyScreen: View {
                 NavigationLink("Family & account") {
                     FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
                 }
+                NavigationLink("Security") {
+                    SecurityScreen(client: client, familyId: me?.familyId, onSignedOut: { Task { _ = await client.signOut() } })
+                }
                 Button("Sign out", role: .destructive) {
                     Task { _ = await client.signOut() }
                 }

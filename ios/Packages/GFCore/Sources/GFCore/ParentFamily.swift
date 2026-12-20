@@ -163,6 +163,14 @@ public actor ParentFamily {
     public func revoke(deviceId: String) async -> ApiResult<Void> {
         await client.rpc("revoke_device", args: ["p_device_id": deviceId]).map { _ in () }
     }
+
+    /// Finds the person's verified authenticator-app factor, or nil when two-step login is off.
+    public func verifiedFactor() async -> ApiResult<MfaFactor?> {
+        switch await client.mfaFactors() {
+        case .ok(let factors): return .ok(factors.first { $0.type == "totp" && $0.status == "verified" })
+        case .err(let code, let message, let httpStatus): return .err(code: code, message: message, httpStatus: httpStatus)
+        }
+    }
 }
 
 private enum DecodeError: Error { case malformed }
