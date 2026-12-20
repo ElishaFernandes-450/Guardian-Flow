@@ -7,14 +7,19 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
 
 - `Packages/GFCore` — a Swift package mirroring Android's `core` + parent-side `Backend.kt`
   logic: pairing rules, the Supabase client (sessions, refresh-on-401, error text), child
-  pairing/redeem, and the full parent-side feature set below. 93 unit tests against a scripted
+  pairing/redeem, app-lock PIN rules (weak-PIN/lockout/PBKDF2 hashing), a family data export
+  builder, and the full parent-side feature set below. 98 unit tests against a scripted
   fake network — no real network calls in tests.
-- `GuardianFlowParent` — the parent app. Sign-in, family/children, adding a phone (code +
-  QR + PIN approval), and per-child: lock/bonus time/daily limit/location sharing, rename or
-  remove a phone, screen time (chart + per-app), the activity log, per-app rules
-  (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
+- `GuardianFlowParent` — the parent app. Account creation, sign-in, forgot password, two-step
+  login (TOTP), change password, family/children, adding a phone (code + QR + PIN approval),
+  deleting a child (and their phone/records), and per-child: lock/bonus time/daily limit/location
+  sharing, rename or remove a phone, screen time (chart + per-app), the activity log, per-app
+  rules (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
   contacts, live screen (watch the child's screen), quick access codes, family members/invites,
-  signed-in sessions, and phone-unlock (TOTP) recovery setup.
+  signed-in sessions (with sign-out-everywhere), and phone-unlock (TOTP) recovery setup. Also:
+  a Security settings screen (automatic lock timeout, lock-on-leave, Face ID/Touch ID, app PIN),
+  an app-lock screen gating the whole app when it's backgrounded or left idle, downloading a
+  copy of the family's data, and deleting the account.
 - `GuardianFlowChild` — the kids app. Pairing only so far: type the code, or scan the QR code
   shown on the parent's screen (falls back to typing if there's no camera or the permission is
   declined), wait for parent approval, and an honest privacy notice. No enforcement yet — see
