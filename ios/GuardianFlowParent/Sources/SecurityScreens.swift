@@ -34,7 +34,7 @@ struct LockScreen: View {
                     SecureField("App PIN", text: $pin)
                         .keyboardType(.numberPad)
                         .textFieldStyle(.roundedBorder)
-                        .onChange(of: pin) { pin = String(pin.filter(\.isNumber).prefix(PinRules.maxLength)) }
+                        .onChange(of: pin) { _ in pin = String(pin.filter(\.isNumber).prefix(PinRules.maxLength)) }
                     Button(wait > 0 ? "Wait \(wait)s" : "Unlock") {
                         guard wait == 0, !pin.isEmpty else { return }
                         switch lock.checkPin(pin) {
@@ -181,15 +181,15 @@ struct PinSheet: View {
         Form {
             if kind == .change {
                 SecureField("Current PIN", text: $current).keyboardType(.numberPad)
-                    .onChange(of: current) { current = String(current.filter(\.isNumber).prefix(PinRules.maxLength)) }
+                    .onChange(of: current) { _ in current = String(current.filter(\.isNumber).prefix(PinRules.maxLength)) }
             }
             SecureField(kind == .set ? "New PIN (4 to 8 digits)" : "New PIN (leave empty to remove)", text: $a)
                 .keyboardType(.numberPad)
-                .onChange(of: a) { a = String(a.filter(\.isNumber).prefix(PinRules.maxLength)) }
+                .onChange(of: a) { _ in a = String(a.filter(\.isNumber).prefix(PinRules.maxLength)) }
             if !a.isEmpty {
                 SecureField("Type the new PIN again", text: $b)
                     .keyboardType(.numberPad)
-                    .onChange(of: b) { b = String(b.filter(\.isNumber).prefix(PinRules.maxLength)) }
+                    .onChange(of: b) { _ in b = String(b.filter(\.isNumber).prefix(PinRules.maxLength)) }
             }
             if let err { Text(err).foregroundStyle(.red) }
         }

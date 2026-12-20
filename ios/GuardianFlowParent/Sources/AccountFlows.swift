@@ -42,7 +42,7 @@ struct ForgotPasswordScreen: View {
                         guard !busy, email.contains("@") else { return }
                         busy = true; message = nil
                         Task {
-                            switch await client.recoverPassword(email) {
+                            switch await client.recoverPassword(email: email) {
                             case .ok:
                                 sent = true; good = true
                                 message = "If \(email.trimmingCharacters(in: .whitespaces)) has an account, a code is on its way. It can take a minute."
@@ -120,7 +120,7 @@ struct MfaChallengeScreen: View {
                     .foregroundStyle(.secondary)
                 TextField("6-digit code", text: $code)
                     .keyboardType(.numberPad)
-                    .onChange(of: code) { code = String(code.filter(\.isNumber).prefix(6)) }
+                    .onChange(of: code) { _ in code = String(code.filter(\.isNumber).prefix(6)) }
             }
             Section {
                 Button(busy ? "Please wait…" : "Continue") {
@@ -175,7 +175,7 @@ struct TwoStepScreen: View {
                 Section("Step 2. Type the 6-digit code it shows") {
                     TextField("6-digit code", text: $code)
                         .keyboardType(.numberPad)
-                        .onChange(of: code) { code = String(code.filter(\.isNumber).prefix(6)) }
+                        .onChange(of: code) { _ in code = String(code.filter(\.isNumber).prefix(6)) }
                     Button(busy ? "Please wait…" : "Turn on two-step login") {
                         guard !busy, code.count == 6 else { return }
                         busy = true; error = nil
@@ -198,7 +198,7 @@ struct TwoStepScreen: View {
                 Section {
                     TextField("Current 6-digit code, to confirm it's you", text: $code)
                         .keyboardType(.numberPad)
-                        .onChange(of: code) { code = String(code.filter(\.isNumber).prefix(6)) }
+                        .onChange(of: code) { _ in code = String(code.filter(\.isNumber).prefix(6)) }
                     Button("Turn off", role: .destructive) {
                         guard code.count == 6, !busy else { return }
                         busy = true; error = nil
