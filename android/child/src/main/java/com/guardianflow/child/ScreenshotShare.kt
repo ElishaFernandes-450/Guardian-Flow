@@ -89,11 +89,19 @@ class ScreenshotShareService : Service() {
         val child = d.prefs.getString("child_id", "") ?: ""
         setLiveCommand(applicationContext, commandId, "delivered")
         val started = System.currentTimeMillis()
+        // If this phone's Accessibility setup can't actually produce a picture (for example this build's
+        // config was missing the screenshot capability), every attempt fails the same way, forever — without
+        // this, the parent would just see "Live" with no picture for the full 10 minutes, with nothing telling
+        // them it is never going to arrive. After enough misses in a row, say so plainly instead.
+        var consecutiveMisses = 0
         while (scope.isActive && System.currentTimeMillis() - started < 10 * 60_000L) {
+            var ok = false
             try {
                 val bytes = captureOnce(svc)
-                if (bytes != null) d.client.uploadObject("live-view", "$fam/$child/frame.jpg", bytes, "image/jpeg")
+                if (bytes != null) { d.client.uploadObject("live-view", "$fam/$child/frame.jpg", bytes, "image/jpeg"); ok = true }
             } catch (e: Exception) { /* skip this picture */ }
+            consecutiveMisses = if (ok) 0 else consecutiveMisses + 1
+            if (consecutiveMisses >= MISS_LIMIT) { setLiveCommand(applicationContext, commandId, "failed"); stopSelf(); return }
             delay(1500)
         }
         stopSelf()
@@ -151,6 +159,8 @@ class ScreenshotShareService : Service() {
     companion object {
         private const val CHANNEL = "gf_share2"
         private const val NOTIF_ID = 2003
+        /** About 15 seconds of back-to-back failed pictures before giving up and telling the parent. */
+        private const val MISS_LIMIT = 10
         const val ACTION_STOP = "com.guardianflow.child.STOP_SHOT_SHARE"
         @Volatile var active = false
         @Volatile var instance: ScreenshotShareService? = null
