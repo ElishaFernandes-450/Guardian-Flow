@@ -37,7 +37,7 @@ struct RootScreen: View {
                             Task { _ = await client.signOut(scope: "local"); appLock.unlock(); self.signedIn = false }
                         })
                     } else {
-                        HomeScreen(client: client)
+                        HomeScreen(client: client, onSignedOut: { appLock.unlock(); self.signedIn = false })
                             // Any real touch anywhere in the home screen counts as activity, so the
                             // idle timer resets — same idea as Android's AppLock.touch() being called
                             // from a global touch listener.
@@ -86,10 +86,11 @@ struct RootScreen: View {
 /// schedules, location, live screen, security) — see FamilyScreen.swift and friends.
 struct HomeScreen: View {
     let client: SupabaseClient
+    let onSignedOut: () -> Void
 
     var body: some View {
         NavigationStack {
-            FamilyScreen(client: client)
+            FamilyScreen(client: client, onSignedOut: onSignedOut)
         }
     }
 }

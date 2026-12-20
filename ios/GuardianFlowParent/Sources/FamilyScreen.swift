@@ -1,13 +1,15 @@
 import SwiftUI
+import UIKit
 import GFCore
 
-/// The Parent app's real home screen once signed in: shows the family's children, lets you add
-/// one, and lets you add a phone for one (generate a code, show it, wait for the child's phone to
-/// redeem it, then approve with the PIN). A starting skeleton of Android's FamilyScreens.kt +
-/// AddPhone.kt — none of the control screens (limits, schedules, location, live screen, lock)
-/// are ported yet.
+/// The Parent app's real home screen once signed in: the family's children, adding one, adding a
+/// phone for one, and every control screen Android ships for a child (limits, schedules,
+/// location, live screen) plus account-level settings (security, family members, data export,
+/// deleting the account). Mirrors Android's FamilyScreens.kt + AddPhone.kt + the Settings tab of
+/// HomeScreens.kt.
 struct FamilyScreen: View {
     let client: SupabaseClient
+    let onSignedOut: () -> Void
     private var family: ParentFamily { ParentFamily(client: client) }
 
     @State private var me: Me?
@@ -16,6 +18,16 @@ struct FamilyScreen: View {
     @State private var creatingFamily = false
     @State private var newChildName = ""
     @State private var addingChild = false
+
+    @State private var exportAsk = false
+    @State private var exportBusy = false
+    @State private var exportMessage: String?
+    @State private var exportURL: URL?
+    @State private var showExportSheet = false
+    @State private var deleteAccountAsk = false
+    @State private var deleteAccountEmail = ""
+    @State private var deleteAccountBusy = false
+    @State private var deleteAccountError: String?
 
     var body: some View {
         List {
@@ -58,21 +70,96 @@ struct FamilyScreen: View {
             }
 
             Section {
+                if let me {
+                    VStack(alignment: .leading) {
+                        Text(me.email ?? "Signed in")
+                        Text([me.familyName, me.role].compactMap { $0 }.joined(separator: " · "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 NavigationLink("Family & account") {
                     FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
                 }
                 NavigationLink("Security") {
-                    SecurityScreen(client: client, familyId: me?.familyId, onSignedOut: { Task { _ = await client.signOut() } })
+                    SecurityScreen(client: client, familyId: me?.familyId, onSignedOut: { Task { _ = await client.signOut() }; onSignedOut() })
                 }
+            }
+
+            Section {
+                Button("Download my family's data") { exportAsk = true }
+                if let exportMessage { Text(exportMessage).foregroundStyle(.secondary).font(.footnote) }
+            }
+
+            Section {
+                Text("Privacy promise: children are always told what you can see. Nothing is hidden from them.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Honest limits: no app can promise to be unbreakable. It works differently on different phones.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Section {
                 Button("Sign out", role: .destructive) {
                     Task { _ = await client.signOut() }
+                    onSignedOut()
+                }
+                Button("Delete my account", role: .destructive) {
+                    deleteAccountEmail = ""; deleteAccountError = nil; deleteAccountAsk = true
                 }
             }
         }
         .navigationTitle("Guardian Flow")
         .task { await load() }
         .navigationDestination(for: ChildRow.self) { child in
-            ChildDetailScreen(client: client, child: child, familyId: me?.familyId ?? "")
+            ChildDetailScreen(client: client, child: child, familyId: me?.familyId ?? "", onChildDeleted: { Task { await load() } })
+        }
+        .alert("Download your family's data?", isPresented: $exportAsk) {
+            Button("Cancel", role: .cancel) {}
+            Button(exportBusy ? "Please wait…" : "Make the file") { buildExport() }
+        } message: {
+            Text("This makes one file with your family's information, including where your child's phone was. Only share it with people you trust. It does not include passwords or pairing codes.")
+        }
+        .sheet(isPresented: $showExportSheet) {
+            if let exportURL { ActivityShareSheet(items: [exportURL]) }
+        }
+        .alert("Delete your account?", isPresented: $deleteAccountAsk) {
+            TextField("Your email", text: $deleteAccountEmail)
+            Button("Cancel", role: .cancel) {}
+            Button(deleteAccountBusy ? "Deleting…" : "Delete forever", role: .destructive) { deleteAccount() }
+                .disabled(deleteAccountBusy || deleteAccountEmail.trimmingCharacters(in: .whitespaces).isEmpty)
+        } message: {
+            Text("This permanently deletes your account, your family, your children and their records. It cannot be undone. Type your email to confirm." + (deleteAccountError.map { "\n\n\($0)" } ?? ""))
+        }
+    }
+
+    private func buildExport() {
+        exportBusy = true; exportMessage = "Collecting…"
+        Task {
+            let json = await FamilyExport.build(client: client, me: me)
+            do {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("guardian-flow-export", isDirectory: true)
+                try? FileManager.default.removeItem(at: dir)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let url = dir.appendingPathComponent("guardian-flow-data.json")
+                try json.write(to: url, atomically: true, encoding: .utf8)
+                exportURL = url
+                exportMessage = "Your file is ready."
+                showExportSheet = true
+            } catch {
+                exportMessage = "Could not make the file. Please try again."
+            }
+            exportBusy = false
+        }
+    }
+
+    private func deleteAccount() {
+        deleteAccountBusy = true; deleteAccountError = nil
+        Task {
+            let result = await family.deleteAccount(confirmEmail: deleteAccountEmail)
+            deleteAccountBusy = false
+            switch result {
+            case .ok: deleteAccountAsk = false; _ = await client.signOut(scope: "local"); onSignedOut()
+            case .err(_, let message, _): deleteAccountError = message; deleteAccountAsk = true
+            }
         }
     }
 

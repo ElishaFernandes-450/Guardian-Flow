@@ -112,6 +112,11 @@ public actor ParentFamily {
         await client.delete(table: "children", filter: "id=eq.\(childId)")
     }
 
+    /// Permanently deletes the signed-in account. The database needs the account's own email typed to confirm.
+    public func deleteAccount(confirmEmail: String) async -> ApiResult<Void> {
+        await client.rpc("delete_my_account", args: ["p_confirm_email": confirmEmail.trimmingCharacters(in: .whitespaces)]).map { _ in () }
+    }
+
     public func devices() async -> ApiResult<[DeviceRow]> {
         (await client.select(table: "devices", query: "select=id,child_id,name,status,approved_at,pending_expires_at&status=neq.revoked&order=created_at.asc"))
             .map { rows in

@@ -3,13 +3,15 @@ import GFCore
 
 /// One child's controls and phones. A growing slice of Android's ControlScreens.kt — lock now,
 /// bonus time, daily limit, location sharing, managing linked phones, screen time, the activity
-/// log, per-app rules and the weekly schedule/downtime/school hours/web filter/emergency contacts
-/// screen. Not ported yet: live screen, phone-unlock recovery, account/session management.
+/// log, per-app rules, the weekly schedule/downtime/school hours/web filter/emergency contacts
+/// screen, the live screen, and deleting the child (with their phones and records).
 struct ChildDetailScreen: View {
     let client: SupabaseClient
     let child: ChildRow
     let familyId: String
+    var onChildDeleted: () -> Void = {}
     private var family: ParentFamily { ParentFamily(client: client) }
+    @Environment(\.dismiss) private var dismiss
 
     @State private var controls: ChildControls?
     @State private var devices: [DeviceRow] = []
@@ -21,6 +23,9 @@ struct ChildDetailScreen: View {
     @State private var renamingDevice: DeviceRow?
     @State private var renameText = ""
     @State private var revokingDevice: DeviceRow?
+    @State private var confirmDelete = false
+    @State private var deleting = false
+    @State private var deleteError: String?
 
     var body: some View {
         List {
@@ -113,6 +118,14 @@ struct ChildDetailScreen: View {
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
+
+            Section {
+                Button(deleting ? "Deleting…" : "Delete \(child.name)", role: .destructive) { confirmDelete = true }
+                    .disabled(deleting)
+                if let deleteError { Text(deleteError).foregroundStyle(.red) }
+                Text("Saved. The child's phone follows this within a few seconds while the Kids app is running.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .navigationTitle(child.name)
         .task { await load() }
@@ -143,6 +156,12 @@ struct ChildDetailScreen: View {
             }
         } message: {
             Text("This phone will stop being supervised until it's linked again.")
+        }
+        .alert("Delete \(child.name)?", isPresented: $confirmDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { deleteChild() }
+        } message: {
+            Text("This removes \(child.name), any linked phone and the saved screen-time records. It cannot be undone. It works even if no phone is linked.")
         }
     }
 
@@ -241,6 +260,18 @@ struct ChildDetailScreen: View {
             switch result {
             case .ok: await load()
             case .err(_, let message, _): error = message
+            }
+        }
+    }
+
+    private func deleteChild() {
+        deleting = true; deleteError = nil
+        Task {
+            let result = await family.deleteChild(child.id)
+            deleting = false
+            switch result {
+            case .ok: onChildDeleted(); dismiss()
+            case .err(_, let message, _): deleteError = message
             }
         }
     }
