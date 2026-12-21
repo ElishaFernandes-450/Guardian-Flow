@@ -717,6 +717,12 @@ object SettingsGuard {
         "InstalledAppDetails", "AppInfo", "ApplicationsDetails", "AppDetails", "DeviceAdmin", "Uninstall", "Deactivate",
         "ManageApplications", "AppDashboard", "AllApps", "ApplicationManager", "ApplicationsSettings", "AppManagement",
         "ActiveAdmin", "AdminAdd",
+        // A second phone user (a profile with no Guardian Flow on it) and a factory reset are the other two
+        // routes - besides safe mode - that get around everything above without touching this app directly.
+        // Neither can be fully prevented without Device Owner mode, but locking the page that starts them
+        // behind the parent's code is still a real deterrent, same as the App Info page above.
+        "UserSettings", "UserDetailsSettings", "AddUser", "MultiUser", "UserAndAccount",
+        "MasterClear", "FactoryReset", "ResetDashboard", "EraseEverything", "EraseAll",
     )
     private val installers = listOf("packageinstaller", "permissioncontroller")
 
