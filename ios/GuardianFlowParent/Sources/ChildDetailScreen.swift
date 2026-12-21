@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import GFCore
 
 /// One child's controls and phones. A growing slice of Android's ControlScreens.kt — lock now,
@@ -17,6 +18,8 @@ struct ChildDetailScreen: View {
     @State private var devices: [DeviceRow] = []
     @State private var dailyLimitText: String = ""
     @State private var locationSharing = false
+    @State private var lastLocation: LocPoint?
+    @State private var locationLoaded = false
     @State private var error: String?
     @State private var busy = false
     @State private var addingPhone = false
@@ -64,6 +67,30 @@ struct ChildDetailScreen: View {
                 Toggle("Share \(child.name)'s location", isOn: $locationSharing)
                     .disabled(busy)
                     .onChange(of: locationSharing) { newValue in setLocationSharing(newValue) }
+                if !locationSharing {
+                    Text("Location sharing is off. Switch it on above. \(child.name) is told on the Kids app, and the phone must keep Location on.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Last known place").font(.headline)
+                        if !locationLoaded {
+                            Text("Loading…").foregroundStyle(.secondary)
+                        } else if let loc = lastLocation {
+                            Text(String(format: "%.5f, %.5f", loc.lat, loc.lng)).font(.title3)
+                            Text(agoTextGF(loc.recordedAt) + (loc.accuracyMeters.map { " · accurate to about \(Int($0)) m" } ?? ""))
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("Open in Maps") {
+                                let label = child.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? child.name
+                                if let url = URL(string: "https://maps.apple.com/?ll=\(loc.lat),\(loc.lng)&q=\(label)") {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                        } else {
+                            Text("No location yet. The phone sends it every few minutes once Location is on and set to \"Always\".")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
 
             Section("Phones") {
@@ -194,6 +221,16 @@ struct ChildDetailScreen: View {
         }
         dailyLimitText = child.dailyLimitMinutes.map(String.init) ?? ""
         locationSharing = child.locationSharing
+        if locationSharing { await loadLocation() }
+    }
+
+    private func loadLocation() async {
+        let result = await family.latestLocation(childId: child.id)
+        locationLoaded = true
+        switch result {
+        case .ok(let point): lastLocation = point
+        case .err(_, let message, _): error = message
+        }
     }
 
     private func setLocked(_ on: Bool) {
@@ -241,6 +278,7 @@ struct ChildDetailScreen: View {
             let result = await family.setLocationSharing(childId: child.id, on: on)
             busy = false
             if case .err(_, let message, _) = result { error = message }
+            if on { await loadLocation() }
         }
     }
 
