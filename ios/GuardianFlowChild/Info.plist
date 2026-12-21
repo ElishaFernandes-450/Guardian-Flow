@@ -26,5 +26,16 @@
 	<string>YOUR-SUPABASE-ANON-KEY</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Used to scan the QR code your parent shows on their phone when linking this phone.</string>
+	<!-- Lets iOS occasionally wake this app in the background to tell the server it's still here
+	     (ChildHeartbeat.swift). As with the Parent app, iOS runs this at its own discretion with
+	     no fixed schedule - see that file. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.guardianflow.child.heartbeat</string>
+	</array>
 </dict>
 </plist>

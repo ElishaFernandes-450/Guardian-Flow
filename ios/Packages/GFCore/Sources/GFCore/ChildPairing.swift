@@ -157,6 +157,27 @@ public actor ChildPairing {
         case .ok: return .ok(())
         }
     }
+
+    /// Whether this install still has a stored, usable session - i.e. whether it was linked
+    /// before and hasn't been signed out locally since. Doesn't by itself confirm the parent
+    /// hasn't unlinked the phone server-side; call `pendingState()` for that.
+    public func hasSession() async -> Bool { await client.hasSession }
+
+    /// Tells the server this phone is still here and working. Mirrors Android's
+    /// `ChildRepo.heartbeat` - same RPC, same argument names - except the permissions object is
+    /// always empty for now: this phone has no enforcement switches yet to report on (see
+    /// ios/README.md), so sending none is the honest state, not a placeholder.
+    public func heartbeat(battery: Int?, appVersion: String, osVersion: String, model: String) async -> ApiResult<Void> {
+        var args: [String: Any] = [
+            "p_permissions": [String: Any](),
+            "p_app_version": appVersion,
+            "p_os_version": osVersion,
+            "p_model": model,
+            "p_synced": true,
+        ]
+        if let battery, (0...100).contains(battery) { args["p_battery"] = battery }
+        return (await client.rpc("device_heartbeat", args: args)).map { _ in () }
+    }
 }
 
 private func parseIso8601(_ s: String) -> Date? {

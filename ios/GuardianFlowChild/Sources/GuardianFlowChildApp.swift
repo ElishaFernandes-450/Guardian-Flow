@@ -4,6 +4,10 @@ import GFCore
 
 @main
 struct GuardianFlowChildApp: App {
+    init() {
+        ChildHeartbeat.registerBackgroundTask()
+    }
+
     var body: some Scene {
         WindowGroup {
             LinkPhoneScreen(pairing: ChildPairing(
@@ -44,6 +48,11 @@ struct LinkPhoneScreen: View {
     @State private var pollTask: Task<Void, Never>?
     @State private var showScanner = false
     @State private var scannerUnavailable = false
+    @State private var checkingExisting = true
+    @Environment(\.scenePhase) private var scenePhase
+
+    private static let linkedKey = "gf_child_linked"
+    private static let childNameKey = "gf_child_name"
 
     private var normalized: String { PairingRules.normalizeCode(code) }
     private var isValid: Bool { PairingRules.isValidCode(code) }
@@ -51,21 +60,31 @@ struct LinkPhoneScreen: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                Image(systemName: icon)
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
+                if checkingExisting {
+                    ProgressView()
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 56))
+                        .foregroundStyle(.tint)
 
-                switch state {
-                case .enteringCode, .redeeming, .failed:
-                    entryForm
-                case .waitingForApproval(let pin, let familyName):
-                    waitingView(pin: pin, familyName: familyName)
-                case .linked(let childName):
-                    linkedView(childName: childName)
+                    switch state {
+                    case .enteringCode, .redeeming, .failed:
+                        entryForm
+                    case .waitingForApproval(let pin, let familyName):
+                        waitingView(pin: pin, familyName: familyName)
+                    case .linked(let childName):
+                        linkedView(childName: childName)
+                    }
                 }
             }
             .padding()
             .navigationTitle("Guardian Flow Kids")
+        }
+        .task { await checkExistingLink() }
+        .onChange(of: scenePhase) { _ in
+            guard case .linked = state else { return }
+            if scenePhase == .background { ChildHeartbeat.scheduleNext() }
+            if scenePhase == .active { Task { await ChildHeartbeat.send(pairing: pairing) } }
         }
         .onDisappear { pollTask?.cancel() }
         .sheet(isPresented: $showScanner) {
@@ -174,7 +193,7 @@ struct LinkPhoneScreen: View {
             let result = await pairing.redeem(
                 code: normalized,
                 deviceName: device.name,
-                model: deviceModelIdentifier(),
+                model: deviceModelIdentifierGF(),
                 osVersion: device.systemVersion,
                 appVersion: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0"
             )
@@ -185,6 +204,31 @@ struct LinkPhoneScreen: View {
             case .err(_, let message, _):
                 state = .failed(message: message)
             }
+        }
+    }
+
+    /// Runs once when the screen first appears. If this phone was linked before (and hasn't been
+    /// signed out locally since), it jumps straight back to the "you're all set" view instead of
+    /// asking to re-link every time the app is reopened - matching Android's own
+    /// `startStage()` check (`prefs.getBoolean("linked", ...) && client.hasSession`). If the
+    /// server says the phone was actually unlinked in the meantime (removed/revoked by the
+    /// parent), the stored flag is cleared and the person sees the normal entry form instead.
+    private func checkExistingLink() async {
+        defer { checkingExisting = false }
+        guard UserDefaults.standard.bool(forKey: Self.linkedKey), await pairing.hasSession() else { return }
+        let result = await pairing.pendingState()
+        switch result {
+        case .ok(.active):
+            state = .linked(childName: UserDefaults.standard.string(forKey: Self.childNameKey) ?? "")
+            ChildHeartbeat.scheduleNext()
+            Task { await ChildHeartbeat.send(pairing: pairing) }
+        case .ok(.missing):
+            UserDefaults.standard.removeObject(forKey: Self.linkedKey)
+            UserDefaults.standard.removeObject(forKey: Self.childNameKey)
+        default:
+            // A transient network error, or a race while still mid-pairing - don't throw away a
+            // previously-linked phone's state over that; just show the cached "linked" view.
+            state = .linked(childName: UserDefaults.standard.string(forKey: Self.childNameKey) ?? "")
         }
     }
 
@@ -200,6 +244,10 @@ struct LinkPhoneScreen: View {
                     let confirmed = await pairing.confirm()
                     if case .ok(let linked) = confirmed {
                         state = .linked(childName: linked.childName)
+                        UserDefaults.standard.set(true, forKey: Self.linkedKey)
+                        UserDefaults.standard.set(linked.childName, forKey: Self.childNameKey)
+                        ChildHeartbeat.scheduleNext()
+                        Task { await ChildHeartbeat.send(pairing: pairing) }
                         return
                     }
                 case .ok(.missing):
@@ -218,7 +266,7 @@ struct LinkPhoneScreen: View {
 
 /// "iPhone15,3" rather than the marketing name — not shown to the person, only sent to the
 /// server so a parent's device list can tell phones apart.
-private func deviceModelIdentifier() -> String {
+func deviceModelIdentifierGF() -> String {
     var systemInfo = utsname()
     uname(&systemInfo)
     let machineMirror = Mirror(reflecting: systemInfo.machine)
