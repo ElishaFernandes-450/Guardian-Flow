@@ -72,6 +72,7 @@ data class NewCode(val code: String, val expiresAt: Instant)
 data class ActivityRow(val packageId: String, val appName: String, val title: String, val startedAt: Instant, val endedAt: Instant)
 data class CallLogRow(val number: String, val direction: String, val startedAt: Instant?, val durationSec: Int?)
 data class SmsLogRow(val number: String, val direction: String, val sentAt: Instant?)
+data class MessageLogRow(val appName: String, val body: String, val occurredAt: Instant?)
 data class NumberRule(val id: String, val number: String, val label: String?, val action: String)
 data class ContentAlertRow(val id: String, val appName: String, val risk: String, val category: String, val snippet: String, val screenshotPath: String?, val createdAt: Instant?)
 data class CallRecordingRow(val id: String, val number: String?, val startedAt: Instant?, val durationSec: Int?, val audioPath: String, val note: String?)
@@ -213,6 +214,12 @@ class ParentRepo(val client: SupabaseClient) {
     suspend fun smsLog(childId: String, limit: Int = 100): ApiResult<List<SmsLogRow>> =
         client.select("sms_log", "select=number,direction,sent_at&child_id=eq.$childId&order=sent_at.desc&limit=$limit").map { a ->
             a.objects().map { SmsLogRow(it.optString("number", ""), it.optString("direction", ""), it.instant("sent_at")) }
+        }
+
+    /** The full on-screen text log — every chat/social message and every site visited, not just flagged ones. */
+    suspend fun messageLog(childId: String, limit: Int = 150): ApiResult<List<MessageLogRow>> =
+        client.select("message_log", "select=app_name,body,occurred_at&child_id=eq.$childId&order=occurred_at.desc&limit=$limit").map { a ->
+            a.objects().map { MessageLogRow(it.optString("app_name", ""), it.optString("body", ""), it.instant("occurred_at")) }
         }
 
     suspend fun numberRules(childId: String): ApiResult<List<NumberRule>> =

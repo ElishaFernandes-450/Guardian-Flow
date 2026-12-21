@@ -61,9 +61,10 @@ private fun riskColors(risk: String): Pair<androidx.compose.ui.graphics.Color, a
 
 @Composable
 internal fun CallsMessagesScreen(child: ChildRow, familyId: String?, c: Controls, repo: ParentRepo, save: (JSONObject) -> Unit, onBack: () -> Unit) {
-    var tab by remember { mutableStateOf(0) } // 0 = calls, 1 = messages
+    var tab by remember { mutableStateOf(0) } // 0 = calls, 1 = texts, 2 = full log (chats + browsing)
     var calls by remember { mutableStateOf<List<CallLogRow>?>(null) }
     var sms by remember { mutableStateOf<List<SmsLogRow>?>(null) }
+    var full by remember { mutableStateOf<List<MessageLogRow>?>(null) }
     var rules by remember { mutableStateOf<List<NumberRule>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var addNumber by remember { mutableStateOf(false) }
@@ -72,6 +73,7 @@ internal fun CallsMessagesScreen(child: ChildRow, familyId: String?, c: Controls
     fun reload() {
         scope.launch { when (val r = repo.callLog(child.id)) { is ApiResult.Ok -> calls = r.value; is ApiResult.Err -> error = r.message } }
         scope.launch { when (val r = repo.smsLog(child.id)) { is ApiResult.Ok -> sms = r.value; is ApiResult.Err -> error = r.message } }
+        scope.launch { when (val r = repo.messageLog(child.id)) { is ApiResult.Ok -> full = r.value; is ApiResult.Err -> error = r.message } }
         scope.launch { when (val r = repo.numberRules(child.id)) { is ApiResult.Ok -> rules = r.value; is ApiResult.Err -> error = r.message } }
     }
     LaunchedEffect(child.id) { reload() }
@@ -113,23 +115,35 @@ internal fun CallsMessagesScreen(child: ChildRow, familyId: String?, c: Controls
         Spacer(Modifier.height(6.dp))
         Row {
             FlPill("Calls", filled = tab == 0, modifier = Modifier.weight(1f), onClick = { tab = 0 })
-            Spacer(Modifier.width(8.dp))
-            FlPill("Messages", filled = tab == 1, modifier = Modifier.weight(1f), onClick = { tab = 1 })
+            Spacer(Modifier.width(6.dp))
+            FlPill("Texts", filled = tab == 1, modifier = Modifier.weight(1f), onClick = { tab = 1 })
+            Spacer(Modifier.width(6.dp))
+            FlPill("Full log", filled = tab == 2, modifier = Modifier.weight(1f), onClick = { tab = 2 })
         }
         val e = error
         if (e != null) Text(e, color = GfColors.Bad, modifier = Modifier.padding(6.dp))
-        if (tab == 0) {
-            val list = calls
-            if (list == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
-            else if (list.isEmpty()) FlBlock { Text("No calls logged yet.", color = GfColors.Muted) }
-            else list.forEach { row ->
-                FlItem(row.number, (if (row.direction == "missed") "Missed" else row.direction.replaceFirstChar { it.uppercase() }) + (row.durationSec?.let { " · ${it / 60}m ${it % 60}s" } ?: ""), value = whenText(row.startedAt), chevron = false)
+        when (tab) {
+            0 -> {
+                val list = calls
+                if (list == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
+                else if (list.isEmpty()) FlBlock { Text("No calls logged yet.", color = GfColors.Muted) }
+                else list.forEach { row ->
+                    FlItem(row.number, (if (row.direction == "missed") "Missed" else row.direction.replaceFirstChar { it.uppercase() }) + (row.durationSec?.let { " · ${it / 60}m ${it % 60}s" } ?: ""), value = whenText(row.startedAt), chevron = false)
+                }
             }
-        } else {
-            val list = sms
-            if (list == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
-            else if (list.isEmpty()) FlBlock { Text("No texts logged yet.", color = GfColors.Muted) }
-            else list.forEach { row -> FlItem(row.number, row.direction.replaceFirstChar { it.uppercase() }, value = whenText(row.sentAt), chevron = false) }
+            1 -> {
+                val list = sms
+                if (list == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
+                else if (list.isEmpty()) FlBlock { Text("No texts logged yet.", color = GfColors.Muted) }
+                else list.forEach { row -> FlItem(row.number, row.direction.replaceFirstChar { it.uppercase() }, value = whenText(row.sentAt), chevron = false) }
+            }
+            else -> {
+                Text("Every message and website visit this phone has read in a monitored app — not just what Smart Alerts flagged.", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
+                val list = full
+                if (list == null) Text("Loading…", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
+                else if (list.isEmpty()) FlBlock { Text("Nothing logged yet. Turn on \"Monitor calls & messages\" above.", color = GfColors.Muted) }
+                else list.forEach { row -> FlItem(row.appName, row.body.take(160), value = whenText(row.occurredAt), chevron = false) }
+            }
         }
         SavedOnlyNote()
     }

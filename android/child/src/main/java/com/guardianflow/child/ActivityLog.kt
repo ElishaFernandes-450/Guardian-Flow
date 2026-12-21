@@ -89,17 +89,22 @@ class ActivityLogService : AccessibilityService() {
             }
         } else if (pkg in MonitoredApps.browsers) {
             val webFilterMode = controls.optString("web_filter", "allow_all")
-            if (webFilterMode == "allow_all") return
+            if (webFilterMode == "allow_all" && !wantMessages) return
             if (now - lastBrowserCheckMs < 2000L) return
             lastBrowserCheckMs = now
             val root = try { rootInActiveWindow } catch (ex: Exception) { null }
             val url = try { MonitoredApps.findUrl(root) } finally { try { root?.recycle() } catch (ex: Exception) {} }
-            val approved = try {
-                val arr = JSONArray(ChildDeps.get(this).prefs.getString("approved_domains", "[]") ?: "[]")
-                (0 until arr.length()).mapNotNull { arr.optString(it) }.toSet()
-            } catch (ex: Exception) { emptySet() }
-            val blocked = WebFilterList.check(url, webFilterMode, approved)
-            ChildDeps.get(this).prefs.edit().putString("blocked_site_category", blocked ?: "").apply()
+            // The "background logging of web browsing" the family asked for - one line per site visited,
+            // same message_log table and same toggle as chat/social messages, so there is one history to look at.
+            if (wantMessages && !url.isNullOrBlank()) MessageLogBuffer.add(this, pkg, label(pkg), "Visited: $url")
+            if (webFilterMode != "allow_all") {
+                val approved = try {
+                    val arr = JSONArray(ChildDeps.get(this).prefs.getString("approved_domains", "[]") ?: "[]")
+                    (0 until arr.length()).mapNotNull { arr.optString(it) }.toSet()
+                } catch (ex: Exception) { emptySet() }
+                val blocked = WebFilterList.check(url, webFilterMode, approved)
+                ChildDeps.get(this).prefs.edit().putString("blocked_site_category", blocked ?: "").apply()
+            }
         }
     }
 
