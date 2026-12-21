@@ -41,7 +41,7 @@ import java.time.Instant
 // ───────────────────────── parents and guardians ─────────────────────────
 
 @Composable
-internal fun FamilyScreen(repo: ParentRepo, myRole: String?, onBack: () -> Unit) {
+internal fun FamilyScreen(repo: ParentRepo, myRole: String?, familyId: String?, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var members by remember { mutableStateOf<List<FamilyMember>?>(null) }
@@ -52,10 +52,14 @@ internal fun FamilyScreen(repo: ParentRepo, myRole: String?, onBack: () -> Unit)
     var created by remember { mutableStateOf<NewInvite?>(null) }
     var createdFor by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<FamilyMember?>(null) }
+    var masterStatus by remember { mutableStateOf<MasterCodeStatus?>(null) }
+    var masterDialog by remember { mutableStateOf(false) }
+    var masterClearConfirm by remember { mutableStateOf(false) }
     val isAdmin = myRole == "admin"
     LaunchedEffect(reload) {
         when (val r = repo.familyMembers()) { is ApiResult.Ok -> { members = r.value; error = null }; is ApiResult.Err -> error = r.message }
         if (isAdmin) (repo.familyInvites() as? ApiResult.Ok)?.let { invites = it.value.filter { i -> i.status == "pending" } }
+        if (isAdmin && familyId != null) (repo.masterCodeStatus(familyId) as? ApiResult.Ok)?.let { masterStatus = it.value }
     }
     FlScreen("Parents and guardians", onBack) {
         val e = error
@@ -99,6 +103,30 @@ internal fun FamilyScreen(repo: ParentRepo, myRole: String?, onBack: () -> Unit)
             "A person you invite must create their own account with the same email, confirm it, then choose \"I have an invite code\" in the Parents app. Only invite people you trust. They will be able to see and change your children's controls.",
             color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
         )
+
+        if (isAdmin && familyId != null) {
+            Spacer(Modifier.height(16.dp))
+            Text("Master unlock code", color = GfColors.Muted, modifier = Modifier.padding(start = 6.dp))
+            FlBlock {
+                val ms = masterStatus
+                if (ms == null) {
+                    Text("Loading…", color = GfColors.Muted)
+                } else if (ms.isSet) {
+                    Text("A master code is set.", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    Text("Works on any of your children's phones, same as a parent access code - unlocks for ${ms.minutes} minutes each time you type it. It does not expire or get used up; only changing or clearing it below does.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlPill("Change it", modifier = Modifier.weight(1f), light = true, onClick = { masterDialog = true })
+                        FlPill("Turn off", modifier = Modifier.weight(1f), danger = true, onClick = { masterClearConfirm = true })
+                    }
+                } else {
+                    Text("No master code set.", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    Text("A single code you choose that works on any of your children's phones, so you don't need to make a new one for each child. Keep it to yourself - it unlocks the phone the same as the child typing it themselves.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(10.dp))
+                    FlPill("Set a master code", modifier = Modifier.fillMaxWidth(), filled = true, onClick = { masterDialog = true })
+                }
+            }
+        }
     }
 
     if (inviteDialog) {
@@ -172,6 +200,64 @@ internal fun FamilyScreen(repo: ParentRepo, myRole: String?, onBack: () -> Unit)
                 }) { Text("Remove", color = GfColors.Bad) }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
+    if (masterDialog && familyId != null) {
+        var code by remember { mutableStateOf("") }
+        var minutes by remember { mutableIntStateOf(masterStatus?.minutes ?: 60) }
+        var err by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { masterDialog = false },
+            title = { Text("Set master unlock code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.filter(Char::isDigit).take(10) }, singleLine = true,
+                        label = { Text("At least 6 digits") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                    Text("Unlocks for this many minutes each time: $minutes", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlPill("60", modifier = Modifier.weight(1f), filled = minutes == 60, light = minutes != 60, onClick = { minutes = 60 })
+                        FlPill("240", modifier = Modifier.weight(1f), filled = minutes == 240, light = minutes != 240, onClick = { minutes = 240 })
+                        FlPill("720", modifier = Modifier.weight(1f), filled = minutes == 720, light = minutes != 720, onClick = { minutes = 720 })
+                    }
+                    Text("Pick something only you will remember or write down somewhere private - anyone who learns it can unlock any of your children's phones.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    val x = err
+                    if (x != null) Text(x, color = GfColors.Bad)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = code.length >= 6 && !busy, onClick = {
+                    scope.launch {
+                        busy = true
+                        when (val r = repo.setMasterCode(familyId, code, minutes)) {
+                            is ApiResult.Ok -> { masterDialog = false; (repo.masterCodeStatus(familyId) as? ApiResult.Ok)?.let { masterStatus = it.value } }
+                            is ApiResult.Err -> err = r.message
+                        }
+                        busy = false
+                    }
+                }) { Text(if (busy) "Please wait…" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { masterDialog = false }) { Text("Cancel") } },
+        )
+    }
+    if (masterClearConfirm && familyId != null) {
+        AlertDialog(
+            onDismissRequest = { masterClearConfirm = false },
+            title = { Text("Turn off the master code?") },
+            text = { Text("It will stop working on every child's phone right away. Per-child access codes are not affected.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    masterClearConfirm = false
+                    scope.launch {
+                        val r = repo.clearMasterCode(familyId)
+                        error = (r as? ApiResult.Err)?.message
+                        (repo.masterCodeStatus(familyId) as? ApiResult.Ok)?.let { masterStatus = it.value }
+                    }
+                }) { Text("Turn off", color = GfColors.Bad) }
+            },
+            dismissButton = { TextButton(onClick = { masterClearConfirm = false }) { Text("Cancel") } },
         )
     }
 }

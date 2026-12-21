@@ -27,6 +27,7 @@ object FamilyZone {
 
 data class RecoveryStatus(val enrolled: Boolean, val createdAt: String?)
 data class RecoveryEnrollment(val secret: String, val otpauthUrl: String, val periodSec: Int)
+data class MasterCodeStatus(val isSet: Boolean, val minutes: Int)
 
 data class Me(val email: String?, val verified: Boolean, val familyId: String?, val familyName: String?, val role: String?)
 data class ChildRow(val id: String, val name: String, val dailyLimitMinutes: Int?, val locationSharing: Boolean = false)
@@ -292,6 +293,21 @@ class ParentRepo(val client: SupabaseClient) {
     /** Confirms the parent copied the secret into their authenticator app correctly, without unlocking anything. */
     suspend fun recoveryConfirm(familyId: String, code: String): ApiResult<Boolean> =
         client.rpc("family_recovery_confirm", JSONObject().put("fid", familyId).put("code", code)).map { v -> (v as? JSONObject)?.optBoolean("ok", false) == true }
+
+    /** Whether a family-wide master unlock code is set, and how long each use unlocks a phone for. Never returns the code itself. */
+    suspend fun masterCodeStatus(familyId: String): ApiResult<MasterCodeStatus> =
+        client.rpc("family_master_code_status", JSONObject().put("p_family_id", familyId)).map { v ->
+            val o = v as? JSONObject
+            MasterCodeStatus(o?.optBoolean("is_set", false) == true, o?.optInt("minutes", 60) ?: 60)
+        }
+
+    /** Sets (or replaces) the family's master code - works on any of this family's children's phones until changed. Admin only. */
+    suspend fun setMasterCode(familyId: String, code: String, minutes: Int): ApiResult<Unit> =
+        client.rpc("set_family_master_code", JSONObject().put("p_family_id", familyId).put("p_code", code).put("p_minutes", minutes)).map { Unit }
+
+    /** Turns the master code off, without affecting per-child access codes. Admin only. */
+    suspend fun clearMasterCode(familyId: String): ApiResult<Unit> =
+        client.rpc("clear_family_master_code", JSONObject().put("p_family_id", familyId)).map { Unit }
 
     /** The silent text log: which app was open and what its on-screen title said. No picture is ever part of this. */
     suspend fun activityLog(childId: String, day: LocalDate): ApiResult<List<ActivityRow>> {

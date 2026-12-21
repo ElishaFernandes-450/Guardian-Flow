@@ -266,7 +266,7 @@ internal fun HomeScreen(
             } else if (s == Sub.Security) {
                 SecurityScreen(repo, data.me?.familyId, onSignedOut = onSignedOut, onBack = { sub = null })
             } else if (s == Sub.Family) {
-                FamilyScreen(repo, me?.role, onBack = { sub = null })
+                FamilyScreen(repo, me?.role, me?.familyId, onBack = { sub = null })
             } else if (s == Sub.AccessCode && child != null) {
                 AccessCodeScreen(child, repo, onBack = { sub = null })
             } else if (s == Sub.Live && child != null) {
