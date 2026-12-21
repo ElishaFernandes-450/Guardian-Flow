@@ -36,8 +36,12 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   to do properly, which is out of scope for now (see "The one real blocker" below).
 - `GuardianFlowChild` — the kids app. Pairing only so far: type the code, or scan the QR code
   shown on the parent's screen (falls back to typing if there's no camera or the permission is
-  declined), wait for parent approval, and an honest privacy notice. No enforcement yet — see
-  below.
+  declined), wait for parent approval, and an honest privacy notice. Once linked, it resumes
+  straight back to its "you're all set" screen on relaunch instead of asking to re-link, and sends
+  a heartbeat (battery level, app/OS version, no permission switches yet) so the parent's device
+  list can show Online/Last seen/battery for an iOS Kids phone — reliably while the app is open,
+  best-effort in the background (same honest limit as the Parent app's device-watch check, below).
+  No enforcement yet — see below.
 - `project.yml` — read by [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate
   `Guardian-Flow.xcodeproj`. The generated project is not committed to git (same idea as not
   committing Android's Gradle build output) — CI regenerates it on every run.
