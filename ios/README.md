@@ -18,11 +18,13 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   deleting a child (and their phone/records), and per-child: lock/bonus time/daily limit/location
   sharing, rename or remove a phone, screen time (chart + per-app), the activity log, per-app
   rules (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
-  contacts, lock screen settings (emergency-calling-only vs unlimited apps), live screen (watch
-  the child's screen), quick access codes, family members/invites,
+  contacts, lock screen settings (emergency-calling-only vs unlimited apps), a child's last known
+  location (with Open in Maps), live screen (watch the child's screen), a parent access code for a
+  one-off unlock, family members/invites, naming a new family or joining one with an invite code,
   signed-in sessions (with sign-out-everywhere), and phone-unlock (TOTP) recovery setup. Also:
   a Security settings screen (automatic lock timeout, lock-on-leave, Face ID/Touch ID, app PIN),
-  an app-lock screen gating the whole app when it's backgrounded or left idle, downloading a
+  an app-lock screen gating the whole app when it's backgrounded or left idle, a one-time welcome
+  carousel, a boot screen and a not-connected notice (for a misconfigured build), downloading a
   copy of the family's data, and deleting the account.
 - `GuardianFlowChild` — the kids app. Pairing only so far: type the code, or scan the QR code
   shown on the parent's screen (falls back to typing if there's no camera or the permission is
