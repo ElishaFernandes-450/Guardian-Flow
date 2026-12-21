@@ -167,6 +167,8 @@ private fun permIcon(p: Perm): ImageVector = when (p) {
     Perm.DEVICE_ADMIN -> Icons.Filled.Lock
     Perm.LOCATION -> Icons.Filled.LocationOn
     Perm.ACTIVITY_LOG -> Icons.Filled.History
+    Perm.CALLS_MESSAGES -> Icons.Filled.Phone
+    Perm.CALL_SCREENING -> Icons.Filled.Phone
 }
 
 @Composable
@@ -175,6 +177,7 @@ internal fun PermissionsScreen(
     resumeTick: Int,
     requestNotifications: () -> Unit,
     requestLocation: () -> Unit,
+    requestCallsAndSms: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -230,6 +233,7 @@ internal fun PermissionsScreen(
                         val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         when {
                             p == Perm.NOTIFICATIONS -> requestNotifications()
+                            p == Perm.CALLS_MESSAGES -> requestCallsAndSms()
                             // Shows Android's own pop-up, like Notifications does, instead of only opening Settings.
                             // "Allow all the time" still has to be finished in Settings afterwards — Android itself
                             // requires that extra step for background location on every app, not just this one.

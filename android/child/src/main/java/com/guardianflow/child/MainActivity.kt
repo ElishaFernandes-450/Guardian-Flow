@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
                     requestLocation = {
                         requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 12)
                     },
+                    requestCallsAndSms = {
+                        requestPermissions(arrayOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_SMS), 13)
+                    },
                 )
             }
         }

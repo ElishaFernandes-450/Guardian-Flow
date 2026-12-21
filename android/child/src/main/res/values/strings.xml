@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="activity_log_description">Lets your parent see which apps were open and what the on-screen title said, as plain text. No picture is ever taken, and password fields are never read.</string>
+    <string name="activity_log_description">Lets your parent see which apps were open, what the on-screen title said, and - in chat and social apps, and in a browser - the on-screen text, so risky messages or sites can be flagged and a picture of the screen saved with that flag. Password fields are never read.</string>
 </resources>

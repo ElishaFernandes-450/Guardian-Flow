@@ -13,6 +13,7 @@ enum class Reason(val title: String, val line: String) {
     APP_LIMIT("App time is up", "You have used all of today's time for this app."),
     SETTINGS_LOCKED("Settings are locked", "This page can only be changed by your parent."),
     LOCATION_OFF("Turn location on", "Your parent needs Location (GPS) switched on. Tap the button below to switch it on."),
+    WEBSITE_BLOCKED("Site blocked", "Your parent blocked this kind of site."),
 }
 
 /** Everything the parent chose, as the child's phone needs it. */

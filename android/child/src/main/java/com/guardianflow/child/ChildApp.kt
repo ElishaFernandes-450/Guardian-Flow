@@ -96,6 +96,7 @@ fun ChildApp(
     resumeTick: Int,
     requestNotifications: () -> Unit,
     requestLocation: () -> Unit,
+    requestCallsAndSms: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = deps.prefs
@@ -163,7 +164,8 @@ fun ChildApp(
             )
             Stage.Permissions -> PermissionsScreen(
                 adminReceiver = adminReceiver, resumeTick = resumeTick,
-                requestNotifications = requestNotifications, requestLocation = requestLocation, onDone = { stage = Stage.Home },
+                requestNotifications = requestNotifications, requestLocation = requestLocation,
+                requestCallsAndSms = requestCallsAndSms, onDone = { stage = Stage.Home },
             )
             Stage.Home -> HomeScreen(
                 prefs = prefs, adminReceiver = adminReceiver, resumeTick = resumeTick,

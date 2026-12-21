@@ -3,6 +3,7 @@ package com.guardianflow.core.perm
 import android.Manifest
 import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -26,6 +27,12 @@ enum class Perm(val title: String, val why: String, val required: Boolean) {
     // that page is backed out of the instant it opens. It also lets the parent see, as plain text, which apps
     // were open and what the screen's title said. Turned on once here; no question appears afterwards.
     ACTIVITY_LOG("Activity log", "Closes the fastest way to remove this app, and lets your parent see which apps were open and what the screen's title said, as plain text. Turned on once here; no question appears afterwards.", true),
+    // Optional: only matters if your parent turns on call/message monitoring for you. Without it, that
+    // feature just won't have anything to show them - nothing else in the app is affected.
+    CALLS_MESSAGES("Calls & messages (optional)", "Only used if your parent turns on call and message monitoring. Lets the app see who called or texted, and when - never the words inside a text message.", false),
+    // Optional: lets the app silently decline a call from a blocked number. Without it, a number on the
+    // "block" list is just a flag the parent sees after the fact, not something that stops the phone ringing.
+    CALL_SCREENING("Call blocking (optional)", "Only used if your parent blocks a phone number. Lets the app silently decline calls from numbers your parent has blocked.", false),
 }
 
 object PermissionChecks {
@@ -48,6 +55,16 @@ object PermissionChecks {
                 val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
                 dpm.isAdminActive(adminReceiver)
             }
+        }
+        Perm.CALLS_MESSAGES ->
+            context.checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED &&
+                context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+        Perm.CALL_SCREENING -> {
+            if (Build.VERSION.SDK_INT < 29) false
+            else try {
+                val rm = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
+                rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+            } catch (e: Exception) { false }
         }
     }
 
@@ -106,6 +123,14 @@ object PermissionChecks {
                 .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                     "Guardian Flow Kids asks for this to make the app harder to remove.")
             Perm.ACTIVITY_LOG -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            Perm.CALLS_MESSAGES -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:${context.packageName}"))
+            Perm.CALL_SCREENING -> {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val rm = context.getSystemService(Context.ROLE_SERVICE) as RoleManager
+                    rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                } else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${context.packageName}"))
+            }
         }
         return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

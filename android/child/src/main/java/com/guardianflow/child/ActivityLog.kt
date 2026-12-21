@@ -4,47 +4,113 @@ import android.accessibilityservice.AccessibilityService
 import android.content.SharedPreferences
 import android.view.accessibility.AccessibilityEvent
 import com.guardianflow.core.net.ApiResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 
 /**
  * A silent, text-only log of which app was open and what its on-screen title said (such as a YouTube video title).
- * No picture is taken and no password or input field is ever read. Turned on once in Settings; after that it needs
- * no question from the app and shows nothing on the child's phone.
+ * On top of that (only when a parent has turned the relevant setting on for this child), it reads the on-screen
+ * text of a handful of chat/social/AI apps - for the full message-text log and for free keyword-based Smart
+ * Alerts - and the address bar of a few browsers, for the website filter. No picture is taken unless a Smart Alert
+ * actually fires, and no password or input field is ever read. Turned on once in Settings; after that it needs no
+ * question from the app and shows nothing on the child's phone (beyond the one-time notice in
+ * notifyContentAlertOnce).
  */
 class ActivityLogService : AccessibilityService() {
     private var curPkg: String? = null
     private var curTitle: String = ""
     private var curStart: Long = 0L
+    private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lastContentScanMs = HashMap<String, Long>()
+    private var lastBrowserCheckMs = 0L
 
     // Apps whose on-screen text is never logged: this app itself, the keyboard, system settings and the lock screen.
     private val skip = setOf("com.guardianflow.child", "com.android.systemui", "com.android.inputmethod.latin")
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
 
-        // Closes the uninstall / "deactivate device admin" page the instant it opens, before anything can be
-        // tapped on it. This runs the moment the page appears, not on the every-couple-of-seconds check in
-        // Enforcement.kt (which stays on as a backup for phones where Activity log is off) — that gap in timing
-        // is exactly what let a fast tap slip through before.
-        if (SettingsGuard.isProtectedPage(pkg, e.className?.toString())) {
-            val okUntil = try { ChildDeps.get(this).prefs.getLong("settings_ok_until", 0L) } catch (ex: Exception) { 0L }
-            if (System.currentTimeMillis() > okUntil) {
-                try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // Closes the uninstall / "deactivate device admin" page the instant it opens, before anything can be
+            // tapped on it. This runs the moment the page appears, not on the every-couple-of-seconds check in
+            // Enforcement.kt (which stays on as a backup for phones where Activity log is off) — that gap in timing
+            // is exactly what let a fast tap slip through before.
+            if (SettingsGuard.isProtectedPage(pkg, e.className?.toString())) {
+                val okUntil = try { ChildDeps.get(this).prefs.getLong("settings_ok_until", 0L) } catch (ex: Exception) { 0L }
+                if (System.currentTimeMillis() > okUntil) {
+                    try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+                }
             }
+
+            if (pkg in skip || pkg.contains("settings", true) || pkg.contains("permissioncontroller", true)) { closeCurrent(); return }
+            val src = e.source
+            if (src?.isPassword == true) { src.recycle(); return }
+            src?.recycle()
+            val title = e.text?.joinToString(" ") { it ?: "" }?.trim()?.take(140) ?: ""
+            if (pkg != curPkg || title != curTitle) { closeCurrent(); curPkg = pkg; curTitle = title; curStart = System.currentTimeMillis() }
         }
 
-        if (pkg in skip || pkg.contains("settings", true) || pkg.contains("permissioncontroller", true)) { closeCurrent(); return }
-        val src = e.source
-        if (src?.isPassword == true) { src.recycle(); return }
-        src?.recycle()
-        val title = e.text?.joinToString(" ") { it ?: "" }?.trim()?.take(140) ?: ""
-        if (pkg == curPkg && title == curTitle) return
-        closeCurrent()
-        curPkg = pkg; curTitle = title; curStart = System.currentTimeMillis()
+        if (pkg in skip || pkg.contains("settings", true) || pkg.contains("permissioncontroller", true)) return
+        scanContent(pkg)
+    }
+
+    /** Message-log / Smart Alerts text scan (chat & social apps) and the website filter check (browsers). Throttled per app so a
+     *  busy chat screen is not re-read on every single character typed. */
+    private fun scanContent(pkg: String) {
+        val now = System.currentTimeMillis()
+        val controls = try { JSONObject(ChildDeps.get(this).prefs.getString("policy_controls", "{}") ?: "{}") } catch (ex: Exception) { JSONObject() }
+        val wantMessages = controls.optBoolean("monitor_messages_enabled", false)
+        val wantAlerts = controls.optBoolean("smart_alerts_enabled", false)
+        if (pkg in MonitoredApps.chat && (wantMessages || wantAlerts)) {
+            val last = lastContentScanMs[pkg] ?: 0L
+            if (now - last < 4000L) return
+            lastContentScanMs[pkg] = now
+            val root = try { rootInActiveWindow } catch (ex: Exception) { null }
+            val text = try { MonitoredApps.collectText(root) } finally { try { root?.recycle() } catch (ex: Exception) {} }
+            if (text.isBlank()) return
+            val appName = label(pkg)
+            if (wantMessages) MessageLogBuffer.add(this, pkg, appName, text)
+            if (wantAlerts) {
+                val hit = FlaggedKeywords.classify(text)
+                if (hit != null && !ContentAlertBuffer.seenRecently(pkg, text)) {
+                    val (risk, category) = hit
+                    notifyContentAlertOnce(this)
+                    monitorScope.launch {
+                        val path = try { uploadAlertScreenshot() } catch (ex: Exception) { null }
+                        ContentAlertBuffer.add(this@ActivityLogService, pkg, appName, risk, category, text, path)
+                    }
+                }
+            }
+        } else if (pkg in MonitoredApps.browsers) {
+            val webFilterMode = controls.optString("web_filter", "allow_all")
+            if (webFilterMode == "allow_all") return
+            if (now - lastBrowserCheckMs < 2000L) return
+            lastBrowserCheckMs = now
+            val root = try { rootInActiveWindow } catch (ex: Exception) { null }
+            val url = try { MonitoredApps.findUrl(root) } finally { try { root?.recycle() } catch (ex: Exception) {} }
+            val approved = try {
+                val arr = JSONArray(ChildDeps.get(this).prefs.getString("approved_domains", "[]") ?: "[]")
+                (0 until arr.length()).mapNotNull { arr.optString(it) }.toSet()
+            } catch (ex: Exception) { emptySet() }
+            val blocked = WebFilterList.check(url, webFilterMode, approved)
+            ChildDeps.get(this).prefs.edit().putString("blocked_site_category", blocked ?: "").apply()
+        }
+    }
+
+    private suspend fun uploadAlertScreenshot(): String? {
+        val bytes = captureContentAlertJpeg(this) ?: return null
+        val d = ChildDeps.get(applicationContext)
+        val fam = d.prefs.getString("family_id", "") ?: ""
+        val dev = d.prefs.getString("device_id", "") ?: ""
+        if (fam.isBlank() || dev.isBlank()) return null
+        val path = "$fam/$dev/alert_${System.currentTimeMillis()}.jpg"
+        return if (d.client.uploadObject("content-alerts", path, bytes, "image/jpeg") is ApiResult.Ok) path else null
     }
 
     private fun closeCurrent() {

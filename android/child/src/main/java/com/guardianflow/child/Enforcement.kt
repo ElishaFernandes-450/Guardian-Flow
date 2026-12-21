@@ -112,6 +112,27 @@ object PolicyStore {
             ?: deps.prefs.getBoolean("policy_loc", false)
         deps.prefs.edit().putString("policy_controls", c.toString()).putString("policy_rules", rules.toString()).putBoolean("policy_loc", loc)
             .putLong("policy_fetched_ms", System.currentTimeMillis()).apply()
+        // Cached separately (not part of Policy) so the call-screening service, which must answer in an instant
+        // and cannot wait on the network, always has the latest "block" list ready on the phone.
+        val numberRules = (deps.client.select("call_number_rules", "select=number,action&child_id=eq.$childId") as? ApiResult.Ok)?.value
+        if (numberRules != null) {
+            val blocked = JSONArray()
+            for (i in 0 until numberRules.length()) {
+                val r = numberRules.optJSONObject(i) ?: continue
+                if (r.optString("action") == "block") blocked.put(normalizePhoneNumber(r.optString("number")))
+            }
+            deps.prefs.edit().putString("blocked_numbers", blocked.toString()).apply()
+        }
+        // The parent's own "approved sites" list, for the "Only allow approved sites" web filter level.
+        val webRules = (deps.client.select("web_filter_rules", "select=domain,action&child_id=eq.$childId") as? ApiResult.Ok)?.value
+        if (webRules != null) {
+            val approved = JSONArray()
+            for (i in 0 until webRules.length()) {
+                val r = webRules.optJSONObject(i) ?: continue
+                if (r.optString("action") == "allow") approved.put(r.optString("domain").lowercase())
+            }
+            deps.prefs.edit().putString("approved_domains", approved.toString()).apply()
+        }
         return parse(c, rules, loc)
     }
 }
@@ -353,6 +374,7 @@ class EnforcementService : Service() {
     private var lastUploadMs = 0L
     private var lastUploadedAt = 0L
     private var lastActivityLogMs = 0L
+    private var lastMonitoringSyncMs = 0L
 
     @Suppress("OVERRIDE_DEPRECATION")
     private val locListener = object : LocationListener {
@@ -569,6 +591,27 @@ class EnforcementService : Service() {
                     scope.launch { try { Sync.run(applicationContext) } catch (e: Exception) { /* next time */ } }
                 }
                 if (now - lastCmd > 6_000L) { lastCmd = now; scope.launch { try { pollCommands() } catch (e: Exception) { /* next time */ } } }
+                // Call/SMS metadata, the full message-text log, and any Smart Alerts (with their screengrab
+                // already uploaded by ActivityLogService) - sent together every couple of minutes, same cadence
+                // as the activity log above. Each only does anything once the matching parent setting is on.
+                if (now - lastMonitoringSyncMs > 120_000L) {
+                    lastMonitoringSyncMs = now
+                    val d1 = ChildDeps.get(applicationContext)
+                    val fam1 = d1.prefs.getString("family_id", ""); val ch1 = d1.prefs.getString("child_id", ""); val dev1 = d1.prefs.getString("device_id", "")
+                    if (!fam1.isNullOrBlank() && !ch1.isNullOrBlank() && !dev1.isNullOrBlank()) {
+                        scope.launch {
+                            try {
+                                val controls = try { JSONObject(d1.prefs.getString("policy_controls", "{}") ?: "{}") } catch (ex: Exception) { JSONObject() }
+                                if (CallSmsScanner.active(applicationContext, controls)) {
+                                    val calls = CallSmsScanner.scanCalls(applicationContext, d1.prefs, controls)
+                                    val sms = CallSmsScanner.scanSms(applicationContext, d1.prefs, controls)
+                                    if (calls.length() > 0 || sms.length() > 0) d1.repo.uploadCallSms(fam1, ch1, dev1, calls, sms)
+                                }
+                                d1.repo.uploadContentMonitoring(fam1, ch1, dev1, d1.prefs)
+                            } catch (e: Exception) { /* next time */ }
+                        }
+                    }
+                }
                 val phone = phonePackages()
                 val allowed = alwaysAllowed(phone)
                 // The family's own configured timezone, not this phone's — otherwise downtime, school time and
@@ -641,7 +684,14 @@ class EnforcementService : Service() {
                     }
                 }
 
-                if (p != null && fg != null) {
+                // A website the web filter level blocks (checked by ActivityLogService, which can read the address
+                // bar) - covers the browser itself, same as an app-level block, until the child navigates away.
+                val blockedSite = if (fg != null && fg in MonitoredApps.browsers) prefs.getString("blocked_site_category", "") else null
+                if (p != null && fg != null && !blockedSite.isNullOrBlank()) {
+                    covering = true
+                    overlay?.show(Reason.WEBSITE_BLOCKED, blockedSite, p.emergencyContacts, onCode = { code, done -> redeem(code, done) })
+                    if (now - lastHome > 4000) { LockOverlay.goHome(this); lastHome = now }
+                } else if (p != null && fg != null) {
                     val reason = PolicyEngine.decide(p, zdt, u.total, u.perApp[fg] ?: 0, fg, fg in allowed)
                     if (reason != null) {
                         covering = true
