@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live, ActivityLog }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live, ActivityLog, CallsMessages, SmartAlerts, CallRecordings }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -246,7 +246,9 @@ internal fun HomeScreen(
                             onAppLimits = { sub = Sub.AppLimits }, onTimeLimits = { sub = Sub.TimeLimits }, onSchedules = { sub = Sub.Schedules },
                             onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device }, onAccessCode = { sub = Sub.AccessCode },
                             onEmergency = { sub = Sub.Emergency }, onLive = { sub = Sub.Live }, onActivityLog = { sub = Sub.ActivityLog }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
-                        ) { selected = 0 }
+                            onCallsMessages = { sub = Sub.CallsMessages }, onSmartAlerts = { sub = Sub.SmartAlerts }, onCallRecordings = { sub = Sub.CallRecordings },
+                            onChildDeleted = { selected = 0 },
+                        )
                         Tab.Location -> LocationTab(child, repo, data)
                     }
                 }
@@ -288,6 +290,9 @@ internal fun HomeScreen(
                         if (dev == null) { LaunchedEffect(Unit) { sub = null } }
                         else DeviceSettingsScreen(child, dev, c, repo, { p -> save(p) }, onActivity = { sub = null; onOpen(child.id) }, onChanged = { refreshNow() }, onBack = { sub = null })
                     }
+                    Sub.CallsMessages -> CallsMessagesScreen(child, me?.familyId, c, repo, { p -> save(p) }, onBack = { sub = null })
+                    Sub.SmartAlerts -> SmartAlertsScreen(child, c, repo, { p -> save(p) }, onBack = { sub = null })
+                    Sub.CallRecordings -> CallRecordingsScreen(child, c, repo, onBack = { sub = null })
                     Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.Live, Sub.ActivityLog -> {}
                 }
                 val se = saveError
@@ -575,6 +580,7 @@ private fun ControlsTab(
     child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
     onOpen: (String) -> Unit, onAppLimits: () -> Unit, onTimeLimits: () -> Unit, onSchedules: () -> Unit,
     onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onLive: () -> Unit, onActivityLog: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
+    onCallsMessages: () -> Unit = {}, onSmartAlerts: () -> Unit = {}, onCallRecordings: () -> Unit = {},
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -601,6 +607,9 @@ private fun ControlsTab(
             FlItem("Emergency contacts", "Numbers ${child.name} sees on the lock screen", icon = Icons.Filled.Call, onClick = onEmergency)
             FlItem("Live screen", "See ${child.name}'s screen live. Opens right away; Android shows its own one-tap box on their phone.", icon = Icons.Filled.Visibility, onClick = onLive)
             FlItem("Activity log", "A quiet text log of apps and on-screen titles, such as video names", icon = Icons.Filled.History, onClick = onActivityLog)
+            FlItem("Calls & messages", "Who called or texted, number blocking, and best-effort call recording", icon = Icons.Filled.Call, onClick = onCallsMessages)
+            FlItem("Smart alerts", "Free keyword-based flags for risky chats, with a screengrab", icon = Icons.Filled.Warning, onClick = onSmartAlerts)
+            FlItem("Call recordings", "Best-effort recordings, when turned on", icon = Icons.Filled.Mic, onClick = onCallRecordings)
             Text("Popular apps", color = GfColors.Muted, modifier = Modifier.padding(start = 6.dp, top = 10.dp))
             val fam = data.me?.familyId
             AppShortcut(repo, fam, child.id, "YouTube", "Block it or set a daily time limit", "com.google.android.youtube") { onFocusApp("com.google.android.youtube") }

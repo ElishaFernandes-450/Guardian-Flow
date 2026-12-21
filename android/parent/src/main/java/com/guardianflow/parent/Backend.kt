@@ -45,6 +45,9 @@ data class Controls(
     val schoolEnabled: Boolean, val schoolStart: String, val schoolEnd: String,
     val webFilter: String, val safesearch: String,
     val emergency: List<Pair<String, String>> = emptyList(),
+    val monitorCalls: Boolean = false, val monitorMessages: Boolean = false,
+    val callsIncoming: Boolean = true, val callsOutgoing: Boolean = true,
+    val recordCalls: Boolean = false, val smartAlerts: Boolean = false,
 ) {
     val locked: Boolean get() = lockedAt != null
     fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
@@ -67,6 +70,11 @@ data class DayTotal(val date: LocalDate, val seconds: Int)
 data class Notice(val title: String, val body: String, val createdAt: Instant?)
 data class NewCode(val code: String, val expiresAt: Instant)
 data class ActivityRow(val packageId: String, val appName: String, val title: String, val startedAt: Instant, val endedAt: Instant)
+data class CallLogRow(val number: String, val direction: String, val startedAt: Instant?, val durationSec: Int?)
+data class SmsLogRow(val number: String, val direction: String, val sentAt: Instant?)
+data class NumberRule(val id: String, val number: String, val label: String?, val action: String)
+data class ContentAlertRow(val id: String, val appName: String, val risk: String, val category: String, val snippet: String, val screenshotPath: String?, val createdAt: Instant?)
+data class CallRecordingRow(val id: String, val number: String?, val startedAt: Instant?, val durationSec: Int?, val audioPath: String, val note: String?)
 
 private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k, "").ifEmpty { null }
 private fun JSONObject.instant(k: String): Instant? = str(k)?.let { try { OffsetDateTime.parse(it).toInstant() } catch (e: Exception) { null } }
@@ -180,6 +188,9 @@ class ParentRepo(val client: SupabaseClient) {
             schoolStart = (o.str("school_start") ?: "08:00").take(5), schoolEnd = (o.str("school_end") ?: "15:00").take(5),
             webFilter = o.optString("web_filter", "explicit"), safesearch = o.optString("safesearch", "filter"),
             emergency = (o.optJSONArray("emergency_contacts") ?: JSONArray()).objects().map { it.optString("name", "") to it.optString("number", "") }.filter { it.second.isNotBlank() },
+            monitorCalls = o.optBoolean("monitor_calls_enabled", false), monitorMessages = o.optBoolean("monitor_messages_enabled", false),
+            callsIncoming = o.optBoolean("calls_incoming_enabled", true), callsOutgoing = o.optBoolean("calls_outgoing_enabled", true),
+            recordCalls = o.optBoolean("record_calls_enabled", false), smartAlerts = o.optBoolean("smart_alerts_enabled", false),
         )
     }
 
@@ -191,6 +202,47 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun setEmergencyContacts(childId: String, list: List<Pair<String, String>>): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("emergency_contacts", JSONArray().also { a -> list.forEach { (n, num) -> a.put(JSONObject().put("name", n).put("number", num)) } }))
+
+    // ───────── calls, messages, smart alerts, call recordings ─────────
+
+    suspend fun callLog(childId: String, limit: Int = 100): ApiResult<List<CallLogRow>> =
+        client.select("call_log", "select=number,direction,started_at,duration_sec&child_id=eq.$childId&order=started_at.desc&limit=$limit").map { a ->
+            a.objects().map { CallLogRow(it.optString("number", ""), it.optString("direction", ""), it.instant("started_at"), if (it.isNull("duration_sec")) null else it.optInt("duration_sec")) }
+        }
+
+    suspend fun smsLog(childId: String, limit: Int = 100): ApiResult<List<SmsLogRow>> =
+        client.select("sms_log", "select=number,direction,sent_at&child_id=eq.$childId&order=sent_at.desc&limit=$limit").map { a ->
+            a.objects().map { SmsLogRow(it.optString("number", ""), it.optString("direction", ""), it.instant("sent_at")) }
+        }
+
+    suspend fun numberRules(childId: String): ApiResult<List<NumberRule>> =
+        client.select("call_number_rules", "select=id,number,label,action&child_id=eq.$childId&order=created_at.desc").map { a ->
+            a.objects().map { NumberRule(it.getString("id"), it.optString("number", ""), it.str("label"), it.optString("action", "block")) }
+        }
+
+    suspend fun addNumberRule(familyId: String, childId: String, number: String, label: String?, action: String): ApiResult<Unit> =
+        client.insert(
+            "call_number_rules",
+            JSONObject().put("family_id", familyId).put("child_id", childId).put("number", number.trim())
+                .put("label", if (label.isNullOrBlank()) JSONObject.NULL else label.trim()).put("action", action),
+        ).map { Unit }
+
+    suspend fun removeNumberRule(id: String): ApiResult<Unit> = client.delete("call_number_rules", "id=eq.$id")
+
+    suspend fun contentAlerts(childId: String, limit: Int = 100): ApiResult<List<ContentAlertRow>> =
+        client.select("content_alerts", "select=id,app_name,risk,category,snippet,screenshot_path,created_at&child_id=eq.$childId&order=created_at.desc&limit=$limit").map { a ->
+            a.objects().map { ContentAlertRow(it.getString("id"), it.optString("app_name", ""), it.optString("risk", "low"), it.optString("category", ""), it.str("snippet") ?: "", it.str("screenshot_path"), it.instant("created_at")) }
+        }
+
+    suspend fun alertScreenshot(path: String): ApiResult<ByteArray> =
+        client.downloadObject("content-alerts", path)
+
+    suspend fun callRecordings(childId: String, limit: Int = 100): ApiResult<List<CallRecordingRow>> =
+        client.select("call_recordings", "select=id,number,started_at,duration_sec,audio_path,note&child_id=eq.$childId&order=started_at.desc&limit=$limit").map { a ->
+            a.objects().map { CallRecordingRow(it.getString("id"), it.str("number"), it.instant("started_at"), if (it.isNull("duration_sec")) null else it.optInt("duration_sec"), it.getString("audio_path"), it.str("note")) }
+        }
+
+    suspend fun recordingAudio(path: String): ApiResult<ByteArray> = client.downloadObject("call-recordings", path)
 
     // ───────── live screen ─────────
 
