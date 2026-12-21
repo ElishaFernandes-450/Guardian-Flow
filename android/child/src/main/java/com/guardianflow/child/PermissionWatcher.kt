@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -73,7 +74,21 @@ object Sync {
             .putString("notice", message).apply()
         PermissionWatcher.cancel(ctx)
         EnforcementService.stop(ctx)
+        // The phone was unlinked or the child was deleted on the parent's side. There is nothing left here for
+        // Guardian Flow to supervise, so give up Device Admin by itself — the one thing that otherwise still
+        // stands between this phone and a normal uninstall. Without this, a parent who deletes the child first
+        // is stuck going through Safe Mode just to remove the app, because Device Admin stays active until a
+        // person turns it off by hand.
+        releaseDeviceAdmin(ctx)
         return SyncOutcome.Unlinked
+    }
+
+    private fun releaseDeviceAdmin(ctx: Context) {
+        try {
+            val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
+            val admin = ComponentName(ctx, GfAdminReceiver::class.java)
+            if (dpm.isAdminActive(admin)) dpm.removeActiveAdmin(admin)
+        } catch (e: Exception) { /* worst case, the parent can still turn it off by hand in Settings */ }
     }
 }
 
