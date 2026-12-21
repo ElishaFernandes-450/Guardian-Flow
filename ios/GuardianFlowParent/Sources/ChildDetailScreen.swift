@@ -100,7 +100,7 @@ struct ChildDetailScreen: View {
                 ForEach(devices.filter { $0.childId == child.id }) { device in
                     if device.isActive {
                         NavigationLink {
-                            LiveScreenScreen(client: client, child: child, familyId: familyId, deviceId: device.id)
+                            LiveScreenScreen(client: client, child: child, familyId: familyId, deviceId: device.id, kidsOld: kidsAppIsOldGF(device.appVersion))
                         } label: {
                             deviceRow(device)
                         }

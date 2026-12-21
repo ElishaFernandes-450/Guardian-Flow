@@ -12,6 +12,7 @@ struct LiveScreenScreen: View {
     let child: ChildRow
     let familyId: String
     let deviceId: String
+    var kidsOld: Bool = false
     private var family: ParentFamily { ParentFamily(client: client) }
 
     @State private var commandId: String?
@@ -26,6 +27,11 @@ struct LiveScreenScreen: View {
         VStack(spacing: 16) {
             Text("This opens right away - \(child.name) is not asked, and nothing is shown on their screen while it runs. A small picture is sent every second or two, nothing is recorded, and it stops by itself after 10 minutes.")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+
+            if kidsOld {
+                Text("The Kids app on this phone is old. Install the newest Kids app first.")
+                    .foregroundStyle(.orange).padding(.horizontal)
+            }
 
             let live = status == "delivered"
             let waiting = commandId != nil && (status == nil || status == "pending")
