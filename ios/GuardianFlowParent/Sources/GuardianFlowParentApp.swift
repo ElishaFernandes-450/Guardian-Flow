@@ -19,6 +19,7 @@ struct RootScreen: View {
         store: KeychainSessionStore(name: "parent")
     )
     @State private var signedIn: Bool?
+    @State private var setupNeeded = false
     @StateObject private var appLock = AppLock.shared
     private let lock = LockSettings()
     @Environment(\.scenePhase) private var scenePhase
@@ -32,7 +33,12 @@ struct RootScreen: View {
         Group {
             if let signedIn {
                 if signedIn {
-                    if appLock.locked {
+                    if setupNeeded {
+                        SetupWizard(onDone: {
+                            UserDefaults.standard.set(true, forKey: "gf_parent_setup_done")
+                            setupNeeded = parentSetupNeeded(lock: lock)
+                        })
+                    } else if appLock.locked {
                         LockScreen(onSignOutToPassword: {
                             Task { _ = await client.signOut(scope: "local"); appLock.unlock(); self.signedIn = false }
                         })
@@ -47,6 +53,7 @@ struct RootScreen: View {
                     SignInScreen(client: client, onSignedIn: {
                         self.signedIn = true
                         appLock.started = true
+                        setupNeeded = parentSetupNeeded(lock: lock)
                         appLock.locked = hasLockMethod
                     })
                 }
@@ -59,11 +66,12 @@ struct RootScreen: View {
             signedIn = has
             if has {
                 appLock.started = true
+                setupNeeded = parentSetupNeeded(lock: lock)
                 appLock.locked = hasLockMethod
             }
         }
         .onChange(of: scenePhase) { phase in
-            guard signedIn == true, appLock.started, !appLock.locked, hasLockMethod else { return }
+            guard signedIn == true, !setupNeeded, appLock.started, !appLock.locked, hasLockMethod else { return }
             switch phase {
             case .background:
                 // Unlike Android, iOS has no way to tell "the screen turned off" apart from

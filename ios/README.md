@@ -10,7 +10,10 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   pairing/redeem, app-lock PIN rules (weak-PIN/lockout/PBKDF2 hashing), a family data export
   builder, and the full parent-side feature set below. 98 unit tests against a scripted
   fake network — no real network calls in tests.
-- `GuardianFlowParent` — the parent app. Account creation, sign-in, forgot password, two-step
+- `GuardianFlowParent` — the parent app. A compulsory first-run setup wizard right after sign-in
+  (app PIN, Face ID/Touch ID where the phone has it, choosing the lock timeout, and an honest
+  note on what the iPhone Kids app can and can't do yet) — mirrors Android's own setup wizard, so
+  nobody can skip securing the app. Then: account creation, sign-in, forgot password, two-step
   login (TOTP), change password, family/children, adding a phone (code + QR + PIN approval),
   deleting a child (and their phone/records), and per-child: lock/bonus time/daily limit/location
   sharing, rename or remove a phone, screen time (chart + per-app), the activity log, per-app
