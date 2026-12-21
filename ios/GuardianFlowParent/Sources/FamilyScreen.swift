@@ -103,7 +103,7 @@ struct FamilyScreen: View {
                     }
                 }
                 NavigationLink {
-                    FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
+                    FamilyAdminScreen(client: client, familyId: me?.familyId ?? "", myRole: me?.role)
                 } label: {
                     VStack(alignment: .leading) {
                         Text("Parents and guardians")
