@@ -16,6 +16,9 @@ struct FamilyScreen: View {
     @State private var children: [ChildRow] = []
     @State private var loadError: String?
     @State private var creatingFamily = false
+    @State private var newFamilyName = ""
+    @State private var inviteCode = ""
+    @State private var joiningFamily = false
     @State private var newChildName = ""
     @State private var addingChild = false
 
@@ -32,14 +35,24 @@ struct FamilyScreen: View {
     var body: some View {
         List {
             if let me, me.familyId == nil {
-                Section {
-                    Text("Start by creating your family.")
+                Section("Name your family") {
+                    Text("This is the group your children's phones will join. You can use any name.")
                         .foregroundStyle(.secondary)
-                    Button(creatingFamily ? "Creating…" : "Create family") {
-                        createFamily()
-                    }
-                    .disabled(creatingFamily)
+                    TextField("Family name (e.g. The Smith family)", text: $newFamilyName)
+                        .onChange(of: newFamilyName) { _ in newFamilyName = String(newFamilyName.prefix(60)) }
+                    Button(creatingFamily ? "Please wait…" : "Create family") { createFamily() }
+                        .disabled(creatingFamily || newFamilyName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                Section("Were you invited by another parent?") {
+                    Text("Sign in with the email they invited, then paste the invite code here.")
+                        .foregroundStyle(.secondary)
+                    TextField("I have an invite code", text: $inviteCode)
+                        .onChange(of: inviteCode) { _ in inviteCode = String(inviteCode.filter { !$0.isWhitespace }.prefix(200)) }
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button(joiningFamily ? "Please wait…" : "Join with this code") { joinFamily() }
+                        .disabled(joiningFamily || inviteCode.count < 20)
+                }
+                Section { Button("Check again") { Task { await load() } } }
             } else {
                 Section("Children") {
                     if children.isEmpty {
@@ -203,10 +216,22 @@ struct FamilyScreen: View {
     }
 
     private func createFamily() {
-        creatingFamily = true
+        creatingFamily = true; loadError = nil
         Task {
-            let result = await family.createFamily(name: "My Family")
+            let result = await family.createFamily(name: newFamilyName)
             creatingFamily = false
+            switch result {
+            case .ok: await load()
+            case .err(_, let message, _): loadError = message
+            }
+        }
+    }
+
+    private func joinFamily() {
+        joiningFamily = true; loadError = nil
+        Task {
+            let result = await family.acceptInvite(token: inviteCode)
+            joiningFamily = false
             switch result {
             case .ok: await load()
             case .err(_, let message, _): loadError = message
