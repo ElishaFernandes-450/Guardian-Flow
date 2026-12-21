@@ -27,7 +27,13 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   a Security settings screen (automatic lock timeout, lock-on-leave, Face ID/Touch ID, app PIN),
   an app-lock screen gating the whole app when it's backgrounded or left idle, a one-time welcome
   carousel, a boot screen and a not-connected notice (for a misconfigured build), downloading a
-  copy of the family's data, and deleting the account.
+  copy of the family's data, and deleting the account. A device-watch check (`DeviceWatch.swift`)
+  looks for a child's phone going quiet or reporting a switch turned off and raises a local
+  notification, the same two warning signs Android's `DeviceWatchWorker` checks — but **unlike
+  Android, iOS gives this no fixed schedule**: it runs reliably when the app is opened, and only
+  at iOS's own discretion (often much less often than every 15 minutes, sometimes not at all)
+  while the app is closed, since that needs a paid Apple Developer account and push notifications
+  to do properly, which is out of scope for now (see "The one real blocker" below).
 - `GuardianFlowChild` — the kids app. Pairing only so far: type the code, or scan the QR code
   shown on the parent's screen (falls back to typing if there's no camera or the permission is
   declined), wait for parent approval, and an honest privacy notice. No enforcement yet — see
