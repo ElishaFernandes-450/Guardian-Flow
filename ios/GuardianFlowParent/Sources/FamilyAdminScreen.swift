@@ -90,7 +90,7 @@ struct FamilyAdminScreen: View {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("Family & account")
+        .navigationTitle("Parents and guardians")
         .task { await load() }
     }
 

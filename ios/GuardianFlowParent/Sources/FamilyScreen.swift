@@ -77,24 +77,51 @@ struct FamilyScreen: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                NavigationLink("Family & account") {
-                    FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
-                }
-                NavigationLink("Security") {
+                NavigationLink {
                     SecurityScreen(client: client, familyId: me?.familyId, onSignedOut: { Task { _ = await client.signOut() }; onSignedOut() })
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text("Security")
+                        Text("Screen lock, fingerprint, PIN, two-step login and signed-in phones")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink {
+                    FamilyAdminScreen(client: client, familyId: me?.familyId ?? "")
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text("Parents and guardians")
+                        Text("Invite another parent, change roles, remove someone")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
 
             Section {
-                Button("Download my family's data") { exportAsk = true }
+                Button {
+                    exportAsk = true
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text("Download my family's data")
+                        Text("One file with your children, phones, rules and activity")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 if let exportMessage { Text(exportMessage).foregroundStyle(.secondary).font(.footnote) }
+                Button("Refresh now") { Task { await load() } }
             }
 
             Section {
-                Text("Privacy promise: children are always told what you can see. Nothing is hidden from them.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text("Honest limits: no app can promise to be unbreakable. It works differently on different phones.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading) {
+                    Text("Privacy promise")
+                    Text("Children are always told what you can see. Nothing is hidden from them.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading) {
+                    Text("Honest limits")
+                    Text("No app can promise to be unbreakable. It works differently on different phones.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
 
             Section {
