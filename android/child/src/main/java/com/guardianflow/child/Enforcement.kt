@@ -748,6 +748,13 @@ suspend fun ChildRepo.recoveryUnlock(code: String): ApiResult<Any?> =
 suspend fun ChildRepo.requestMoreTime(minutes: Int): ApiResult<Any?> =
     client.rpc("request_more_time", JSONObject().put("p_minutes", minutes))
 
+/** The panic/SOS button: tells every guardian right away, with the phone's current position when it has one. */
+suspend fun ChildRepo.sendSos(lat: Double?, lng: Double?): ApiResult<Any?> =
+    client.rpc(
+        "send_sos",
+        JSONObject().put("p_lat", lat ?: JSONObject.NULL).put("p_lng", lng ?: JSONObject.NULL),
+    )
+
 /** Starts the rules again after the phone restarts or this app is updated. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {

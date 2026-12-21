@@ -418,6 +418,10 @@ private fun HomeScreen(
     var running by remember { mutableStateOf(EnforcementService.isRunning(prefs)) }
     var appsScreen by remember { mutableStateOf(false) }
     var appRows by remember { mutableStateOf<List<AppUsageRow>?>(null) }
+    val scope = rememberCoroutineScope()
+    var sosConfirm by remember { mutableStateOf(false) }
+    var sosSending by remember { mutableStateOf(false) }
+    var sosStatus by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(resumeTick) {
         EnforcementService.start(context)
         view = deps.repo.supervisedView(prefs.getString("child_id", "") ?: "", prefs.getString("device_id", "") ?: "", cachedFamilyZone(prefs))
@@ -490,6 +494,23 @@ private fun HomeScreen(
                     else -> "On, but Location is switched off on this phone. Switch it on."
                 },
             )
+        }
+
+        // Shown on every supervised phone, whether or not a parent has set anything else up - a panic button
+        // should never depend on a setting being switched on first.
+        GfCard(tint = GfColors.WarnSoft, borderColor = GfColors.WarnSoft) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(Icons.Filled.Warning, Tone.Warn, 52.dp)
+                Spacer(Modifier.size(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Need help right now?", style = MaterialTheme.typography.titleMedium, color = GfColors.Navy)
+                    Text("Sends an alert to your parent straight away, with your location if it's on.", style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton(if (sosSending) "Sending…" else "SOS - alert my parent", onClick = { if (!sosSending) sosConfirm = true })
+            val st = sosStatus
+            if (st != null) { Spacer(Modifier.height(8.dp)); Text(st, style = MaterialTheme.typography.bodySmall, color = GfColors.Ink) }
         }
 
         Text("Screen time today", style = MaterialTheme.typography.titleMedium, color = GfColors.Primary)
@@ -583,6 +604,33 @@ private fun HomeScreen(
             title = { Text("Privacy notice for children") },
             text = { Text("Your parent can see: how long each app is used, this phone's battery, whether this app is switched on, where this phone is when location sharing is on (this screen tells you when it is on), and sometimes a live picture of what is on your screen, for a few minutes at a time. Your typed passwords always show as dots, even in a live picture, so nobody can see those. This app does not ask for your passwords. If this ever changes, this screen will tell you first.") },
             confirmButton = { TextButton(onClick = { dialog = null }) { Text("OK") } },
+        )
+    }
+    if (sosConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!sosSending) sosConfirm = false },
+            title = { Text("Send SOS?") },
+            text = { Text("This tells your parent right away that you need help, and sends your location if it's switched on. Only use this if you really need it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    sosConfirm = false; sosSending = true; sosStatus = null
+                    scope.launch {
+                        val loc = try {
+                            val lm = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+                            listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
+                                .mapNotNull { try { lm.getLastKnownLocation(it) } catch (e: SecurityException) { null } catch (e: Exception) { null } }
+                                .maxByOrNull { it.time }
+                        } catch (e: Exception) { null }
+                        val r = try { deps.repo.sendSos(loc?.latitude, loc?.longitude) } catch (e: Exception) { ApiResult.Err("network", "No internet right now. Try again, or call someone directly.") }
+                        sosSending = false
+                        sosStatus = when (r) {
+                            is ApiResult.Ok -> if (loc != null) "Sent, with your location." else "Sent. Location wasn't available right now."
+                            is ApiResult.Err -> r.message
+                        }
+                    }
+                }) { Text("Send now") }
+            },
+            dismissButton = { TextButton(onClick = { sosConfirm = false }) { Text("Cancel") } },
         )
     }
 }
