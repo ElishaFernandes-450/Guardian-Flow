@@ -22,6 +22,9 @@ struct FamilyScreen: View {
     @State private var newChildName = ""
     @State private var addingChild = false
 
+    @State private var showNotices = false
+    @State private var notices: [Notice] = []
+    @State private var noticesLoading = false
     @State private var exportAsk = false
     @State private var exportBusy = false
     @State private var exportMessage: String?
@@ -153,9 +156,43 @@ struct FamilyScreen: View {
             }
         }
         .navigationTitle("Guardian Flow")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showNotices = true
+                    Task { await loadNotices() }
+                } label: {
+                    Image(systemName: "bell")
+                }
+            }
+        }
         .task { await load() }
         .navigationDestination(for: ChildRow.self) { child in
             ChildDetailScreen(client: client, child: child, familyId: me?.familyId ?? "", onChildDeleted: { Task { await load() } })
+        }
+        .sheet(isPresented: $showNotices) {
+            NavigationStack {
+                List {
+                    if noticesLoading {
+                        ProgressView()
+                    } else if notices.isEmpty {
+                        Text("You're all caught up. No notifications.").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(notices) { notice in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(notice.title).fontWeight(.semibold)
+                                if !notice.body.isEmpty { Text(notice.body) }
+                                Text(agoTextGF(notice.createdAt)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Alerts")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Close") { showNotices = false } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Refresh") { Task { await loadNotices() } } }
+                }
+            }
         }
         .alert("Download your family's data?", isPresented: $exportAsk) {
             Button("Cancel", role: .cancel) {}
@@ -174,6 +211,13 @@ struct FamilyScreen: View {
         } message: {
             Text("This permanently deletes your account, your family, your children and their records. It cannot be undone. Type your email to confirm." + (deleteAccountError.map { "\n\n\($0)" } ?? ""))
         }
+    }
+
+    private func loadNotices() async {
+        noticesLoading = true
+        let result = await family.notices()
+        noticesLoading = false
+        if case .ok(let value) = result { notices = value }
     }
 
     private func buildExport() {
