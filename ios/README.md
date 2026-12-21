@@ -18,7 +18,8 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   deleting a child (and their phone/records), and per-child: lock/bonus time/daily limit/location
   sharing, rename or remove a phone, screen time (chart + per-app), the activity log, per-app
   rules (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
-  contacts, live screen (watch the child's screen), quick access codes, family members/invites,
+  contacts, lock screen settings (emergency-calling-only vs unlimited apps), live screen (watch
+  the child's screen), quick access codes, family members/invites,
   signed-in sessions (with sign-out-everywhere), and phone-unlock (TOTP) recovery setup. Also:
   a Security settings screen (automatic lock timeout, lock-on-leave, Face ID/Touch ID, app PIN),
   an app-lock screen gating the whole app when it's backgrounded or left idle, downloading a
