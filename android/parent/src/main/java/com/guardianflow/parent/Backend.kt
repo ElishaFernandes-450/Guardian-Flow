@@ -254,24 +254,6 @@ class ParentRepo(val client: SupabaseClient) {
 
     // ───────── live screen ─────────
 
-    private suspend fun sendLiveCommand(familyId: String, childId: String, deviceId: String, command: String): ApiResult<String> {
-        val uid = client.userId ?: return ApiResult.Err("session_ended", "You were signed out. Please sign in again.")
-        return client.insert(
-            "device_commands",
-            JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId).put("command", command)
-                .put("status", "pending").put("created_by", uid).put("expires_at", Instant.now().plusSeconds(120).toString()),
-        ).map { it.getJSONObject(0).getString("id") }
-    }
-
-    suspend fun requestLive(familyId: String, childId: String, deviceId: String) = sendLiveCommand(familyId, childId, deviceId, "live_view")
-    suspend fun stopLive(familyId: String, childId: String, deviceId: String) = sendLiveCommand(familyId, childId, deviceId, "live_view_stop")
-
-    suspend fun commandStatus(id: String): ApiResult<String?> =
-        client.select("device_commands", "select=status&id=eq.$id").map { a -> a.optJSONObject(0)?.optString("status") }
-
-    suspend fun liveFrame(familyId: String, childId: String): ApiResult<ByteArray> =
-        client.downloadObject("live-view", "$familyId/$childId/frame.jpg", fresh = true)
-
     /** The family's own configured timezone, read straight from the database (RLS lets any family member read their own family's row). */
     suspend fun familyTimezone(familyId: String): ApiResult<String?> =
         client.select("families", "select=timezone&id=eq.$familyId").map { a -> a.objects().firstOrNull()?.str("timezone") }

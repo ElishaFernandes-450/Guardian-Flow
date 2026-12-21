@@ -119,7 +119,7 @@ struct RootScreen: View {
 
 /// First real screen of the iPhone Parent app once signed in: the family's children, adding a
 /// child, adding/approving a child's phone, and every control screen Android ships (limits,
-/// schedules, location, live screen, security) — see FamilyScreen.swift and friends.
+/// schedules, location, security) — see FamilyScreen.swift and friends.
 struct HomeScreen: View {
     let client: SupabaseClient
     let onSignedOut: () -> Void

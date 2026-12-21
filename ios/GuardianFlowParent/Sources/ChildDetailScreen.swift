@@ -5,7 +5,7 @@ import GFCore
 /// One child's controls and phones. A growing slice of Android's ControlScreens.kt — lock now,
 /// bonus time, daily limit, location sharing, managing linked phones, screen time, the activity
 /// log, per-app rules, the weekly schedule/downtime/school hours/web filter/emergency contacts
-/// screen, the live screen, and deleting the child (with their phones and records).
+/// screen, and deleting the child (with their phones and records).
 struct ChildDetailScreen: View {
     let client: SupabaseClient
     let child: ChildRow
@@ -98,12 +98,7 @@ struct ChildDetailScreen: View {
                     Text("No phones linked yet.").foregroundStyle(.secondary)
                 }
                 ForEach(devices.filter { $0.childId == child.id }) { device in
-                    if device.isActive {
-                        NavigationLink {
-                            LiveScreenScreen(client: client, child: child, familyId: familyId, deviceId: device.id, kidsOld: kidsAppIsOldGF(device.appVersion))
-                        } label: {
-                            deviceRow(device)
-                        }
+                    deviceRow(device)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button("Remove", role: .destructive) { revokingDevice = device }
                             Button("Rename") {
@@ -112,17 +107,6 @@ struct ChildDetailScreen: View {
                             }
                             .tint(.blue)
                         }
-                    } else {
-                        deviceRow(device)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("Remove", role: .destructive) { revokingDevice = device }
-                                Button("Rename") {
-                                    renameText = device.name
-                                    renamingDevice = device
-                                }
-                                .tint(.blue)
-                            }
-                    }
                 }
                 Button("Add a phone") { addingPhone = true }
             }

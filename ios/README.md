@@ -19,8 +19,8 @@ closely on the parent side. Not released anywhere — see "The one real blocker"
   sharing, rename or remove a phone, screen time (chart + per-app), the activity log, per-app
   rules (block/limit/allow), the full weekly schedule/downtime/school-hours/web-filter/emergency
   contacts, lock screen settings (emergency-calling-only vs unlimited apps), a child's last known
-  location (with Open in Maps), live screen (watch the child's screen), a parent access code for a
-  one-off unlock, family members/invites (invite a parent or admin, see the invite code to send
+  location (with Open in Maps), a parent access code for a one-off unlock, a family-wide master
+  unlock code, family members/invites (invite a parent or admin, see the invite code to send
   on Share/Copy, admin-only invite/remove/role-change), naming a new family or joining one with
   an invite code, an Alerts bell with the family's notices, signed-in sessions
   (with sign-out-everywhere), and phone-unlock (TOTP) recovery setup. Also:

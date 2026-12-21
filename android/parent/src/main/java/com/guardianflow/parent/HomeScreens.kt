@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, Live, ActivityLog, CallsMessages, SmartAlerts, CallRecordings }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, ActivityLog, CallsMessages, SmartAlerts, CallRecordings }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -199,14 +199,6 @@ internal fun HomeScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(GfColors.SoftBlue))
                     Spacer(Modifier.height(6.dp))
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.Live }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Visibility, null, tint = GfColors.Ink) }
-                        Spacer(Modifier.width(12.dp))
-                        Text("Live screen", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
-                    }
-                    Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.AccessCode }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -245,7 +237,7 @@ internal fun HomeScreen(
                             child, data, repo, onAddChild, onAddPhone, onOpen,
                             onAppLimits = { sub = Sub.AppLimits }, onTimeLimits = { sub = Sub.TimeLimits }, onSchedules = { sub = Sub.Schedules },
                             onWeb = { sub = Sub.Web }, onDevice = { sub = Sub.Device }, onAccessCode = { sub = Sub.AccessCode },
-                            onEmergency = { sub = Sub.Emergency }, onLive = { sub = Sub.Live }, onActivityLog = { sub = Sub.ActivityLog }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
+                            onEmergency = { sub = Sub.Emergency }, onActivityLog = { sub = Sub.ActivityLog }, onFocusApp = { focusPkg = it; sub = Sub.AppLimits },
                             onCallsMessages = { sub = Sub.CallsMessages }, onSmartAlerts = { sub = Sub.SmartAlerts }, onCallRecordings = { sub = Sub.CallRecordings },
                             onChildDeleted = { selected = 0 },
                         )
@@ -269,9 +261,6 @@ internal fun HomeScreen(
                 FamilyScreen(repo, me?.role, me?.familyId, onBack = { sub = null })
             } else if (s == Sub.AccessCode && child != null) {
                 AccessCodeScreen(child, repo, onBack = { sub = null })
-            } else if (s == Sub.Live && child != null) {
-                val dev = data.devices.firstOrNull { it.childId == child.id && it.isActive }
-                LiveScreen(child, me?.familyId, dev?.id, kidsAppIsOld(dev?.appVersion), repo, onBack = { sub = null })
             } else if (s == Sub.ActivityLog && child != null) {
                 ActivityLogScreen(child, me?.familyId, repo, onBack = { sub = null })
             } else if (s != null && child != null) {
@@ -293,7 +282,7 @@ internal fun HomeScreen(
                     Sub.CallsMessages -> CallsMessagesScreen(child, me?.familyId, c, repo, { p -> save(p) }, onBack = { sub = null })
                     Sub.SmartAlerts -> SmartAlertsScreen(child, c, repo, { p -> save(p) }, onBack = { sub = null })
                     Sub.CallRecordings -> CallRecordingsScreen(child, c, repo, onBack = { sub = null })
-                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.Live, Sub.ActivityLog -> {}
+                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.ActivityLog -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -579,7 +568,7 @@ internal fun SettingRow(icon: ImageVector, title: String, body: String, showArro
 private fun ControlsTab(
     child: ChildRow?, data: AppData, repo: ParentRepo, onAddChild: () -> Unit, onAddPhone: (ChildRow) -> Unit,
     onOpen: (String) -> Unit, onAppLimits: () -> Unit, onTimeLimits: () -> Unit, onSchedules: () -> Unit,
-    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onLive: () -> Unit, onActivityLog: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
+    onWeb: () -> Unit, onDevice: () -> Unit, onAccessCode: () -> Unit, onEmergency: () -> Unit, onActivityLog: () -> Unit, onFocusApp: (String) -> Unit, onChildDeleted: () -> Unit,
     onCallsMessages: () -> Unit = {}, onSmartAlerts: () -> Unit = {}, onCallRecordings: () -> Unit = {},
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
@@ -605,7 +594,6 @@ private fun ControlsTab(
             FlItem("Web and search", "Website filter and SafeSearch", icon = Icons.Filled.Public, onClick = onWeb)
             FlItem("Parent access code", "A one-time code that unlocks ${child.name}'s phone for a while", icon = Icons.Filled.Pin, onClick = onAccessCode)
             FlItem("Emergency contacts", "Numbers ${child.name} sees on the lock screen", icon = Icons.Filled.Call, onClick = onEmergency)
-            FlItem("Live screen", "See ${child.name}'s screen live. Opens right away; Android shows its own one-tap box on their phone.", icon = Icons.Filled.Visibility, onClick = onLive)
             FlItem("Activity log", "A quiet text log of apps and on-screen titles, such as video names", icon = Icons.Filled.History, onClick = onActivityLog)
             FlItem("Calls & messages", "Who called or texted, number blocking, and best-effort call recording", icon = Icons.Filled.Call, onClick = onCallsMessages)
             FlItem("Smart alerts", "Free keyword-based flags for risky chats, with a screengrab", icon = Icons.Filled.Warning, onClick = onSmartAlerts)

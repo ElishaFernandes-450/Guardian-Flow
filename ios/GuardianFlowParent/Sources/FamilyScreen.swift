@@ -4,9 +4,8 @@ import GFCore
 
 /// The Parent app's real home screen once signed in: the family's children, adding one, adding a
 /// phone for one, and every control screen Android ships for a child (limits, schedules,
-/// location, live screen) plus account-level settings (security, family members, data export,
-/// deleting the account). Mirrors Android's FamilyScreens.kt + AddPhone.kt + the Settings tab of
-/// HomeScreens.kt.
+/// location) plus account-level settings (security, family members, data export, deleting the
+/// account). Mirrors Android's FamilyScreens.kt + AddPhone.kt + the Settings tab of HomeScreens.kt.
 struct FamilyScreen: View {
     let client: SupabaseClient
     let onSignedOut: () -> Void

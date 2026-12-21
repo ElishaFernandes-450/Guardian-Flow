@@ -208,7 +208,7 @@ object MessageLogBuffer {
     private fun read(prefs: SharedPreferences): JSONArray = try { JSONArray(prefs.getString(KEY, null) ?: "[]") } catch (e: Exception) { JSONArray() }
 }
 
-/** Takes a no-popup screenshot through the Activity log's Accessibility permission, same technique as ScreenshotShareService. */
+/** Takes a no-popup screenshot through the Activity log's Accessibility permission, for one flagged Smart Alert. */
 suspend fun captureContentAlertJpeg(svc: AccessibilityService): ByteArray? {
     if (Build.VERSION.SDK_INT < 30) return null
     return try {

@@ -357,17 +357,6 @@ class EnforcementService : Service() {
     @Volatile private var fetching = false
     @Volatile private var forceFetch = false
     @Volatile private var covering = false
-    // Only needs to remember a command id for the few seconds until the server reflects its new status (the
-    // select above already filters to status=eq.pending, so once that lands the id drops out of the query on
-    // its own). Capped with LinkedHashSet so it cannot grow for the whole, possibly weeks-long, life of this
-    // service.
-    private val handledCommands = object : LinkedHashSet<String>() {
-        override fun add(element: String): Boolean {
-            val added = super.add(element)
-            while (size > HANDLED_COMMANDS_CAP) iterator().apply { next(); remove() }
-            return added
-        }
-    }
     private var tracker: UsageTracker? = null
     @Volatile private var lastLoc: Location? = null
     private var locRegistered = false
@@ -472,40 +461,12 @@ class EnforcementService : Service() {
 
     private fun hideOverlay() { covering = false; overlay?.hide() }
 
-    /** Looks for requests from the parent, such as "let me see the screen". Runs every few seconds. */
-    private suspend fun pollCommands() {
-        val d = ChildDeps.get(applicationContext)
-        val deviceId = d.prefs.getString("device_id", "") ?: ""
-        if (deviceId.isBlank()) return
-        val rows = (d.client.select("device_commands", "select=id,command&device_id=eq.$deviceId&status=eq.pending&order=created_at.asc&limit=5") as? ApiResult.Ok)?.value ?: return
-        for (i in 0 until rows.length()) {
-            val o = rows.optJSONObject(i) ?: continue
-            val id = o.optString("id", ""); val cmd = o.optString("command", "")
-            if (id.isBlank() || id in handledCommands) continue
-            when (cmd) {
-                "live_view" -> {
-                    // Already sharing (the parent reopened the Live screen page): just tell them it's live, don't ask again.
-                    if (ScreenShareService.active || ScreenshotShareService.active) { handledCommands.add(id); setLiveCommand(applicationContext, id, "delivered") }
-                    else if (!covering) {
-                        handledCommands.add(id)
-                        if (ScreenshotShare.available()) {
-                            // No Android system box this way: it uses the Activity log permission the child already turned on.
-                            try { ContextCompat.startForegroundService(this, Intent(this, ScreenshotShareService::class.java).putExtra("command_id", id)) }
-                            catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
-                        } else {
-                            try { startActivity(Intent(this, LiveViewConsentActivity::class.java).putExtra("command_id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            catch (e: Exception) { setLiveCommand(applicationContext, id, "failed") }
-                        }
-                    }
-                }
-                "live_view_stop" -> {
-                    handledCommands.add(id)
-                    ScreenShareService.requestStop(); ScreenshotShareService.requestStop()
-                    setLiveCommand(applicationContext, id, "completed")
-                }
-            }
-        }
-    }
+    /**
+     * Used to poll the parent's "live_view"/"live_view_stop" device commands here; that feature
+     * (screen sharing) has been removed, and lock/unlock happen through child_controls instead, so
+     * there is nothing left for this to do. Kept as a no-op rather than removing every call site.
+     */
+    private suspend fun pollCommands() {}
 
     /**
      * "15 minutes and 5 minutes before time runs out" - the daily limit, the current app's own limit, and
@@ -758,7 +719,6 @@ class EnforcementService : Service() {
     companion object {
         private const val CHANNEL = "gf_enforce"
         private const val NOTIF_ID = 2001
-        private const val HANDLED_COMMANDS_CAP = 50
 
         fun start(ctx: Context) {
             try { ContextCompat.startForegroundService(ctx, Intent(ctx, EnforcementService::class.java)) } catch (e: Exception) { /* Android refused: the watcher tries again */ }
