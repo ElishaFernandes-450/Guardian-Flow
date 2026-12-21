@@ -113,6 +113,12 @@ struct ChildDetailScreen: View {
                 NavigationLink("Schedule, downtime and web filter") {
                     ScheduleScreen(client: client, child: child)
                 }
+                NavigationLink("Parent access code") {
+                    AccessCodeScreen(client: client, child: child)
+                }
+                NavigationLink("Lock screen settings") {
+                    LockModeScreen(client: client, child: child)
+                }
             }
 
             if let error {
