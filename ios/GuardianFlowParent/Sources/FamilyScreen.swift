@@ -122,6 +122,11 @@ struct FamilyScreen: View {
                 }
                 if let exportMessage { Text(exportMessage).foregroundStyle(.secondary).font(.footnote) }
                 Button("Refresh now") { Task { await load() } }
+                VStack(alignment: .leading) {
+                    Text("About this version")
+                    Text("\(appVersionString()) · server \(supabaseServerHost())")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
 
             Section {

@@ -1,6 +1,22 @@
 import SwiftUI
 import GFCore
 
+/// The server this build talks to, shown as just its host (same idea as Android's `serverHost`:
+/// strip the scheme and path, or say "not set"). Used by the "About this version" row.
+func supabaseServerHost() -> String {
+    let base = SupabaseConfig.fromInfoPlist().baseUrl
+    let host = base.replacingOccurrences(of: "https://", with: "")
+        .replacingOccurrences(of: "http://", with: "")
+        .split(separator: "/").first.map(String.init) ?? ""
+    return host.isEmpty ? "not set" : host
+}
+
+/// This build's version, read from the app's own Info.plist — never a guessed or hardcoded number.
+func appVersionString() -> String {
+    let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    return "Guardian Flow Parents \(v)"
+}
+
 /// A one-time, 3-page welcome carousel shown before the first sign-in. Mirrors Android's
 /// `WelcomeScreen` word for word.
 struct WelcomeScreen: View {
