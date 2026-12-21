@@ -286,3 +286,21 @@ func agoTextGF(_ date: Date?) -> String {
     if seconds < 86400 { return "\(seconds / 3600)h ago" }
     return "\(seconds / 86400)d ago"
 }
+
+/// Mirrors Android's `isOnline`: a phone counts as online if it's checked in within the last 25 minutes.
+func isOnlineGF(_ lastSeen: Date?) -> Bool {
+    guard let lastSeen else { return false }
+    return Date().timeIntervalSince(lastSeen) < 25 * 60
+}
+
+/// Mirrors Android's `kidsAppIsOld`: true if the reported Kids-app version is older than 0.7.0.
+func kidsAppIsOldGF(_ version: String?) -> Bool {
+    guard let version, !version.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+    let have = version.split(separator: ".").compactMap { Int($0) }
+    let need = [0, 7, 0]
+    for i in 0..<3 {
+        let h = i < have.count ? have[i] : 0
+        if h != need[i] { return h < need[i] }
+    }
+    return false
+}

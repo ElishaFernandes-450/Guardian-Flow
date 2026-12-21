@@ -200,11 +200,26 @@ struct ChildDetailScreen: View {
 
     @ViewBuilder
     private func deviceRow(_ device: DeviceRow) -> some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(device.name)
-            Text(device.isActive ? "Active" : device.isPending ? "Waiting for approval" : device.status)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if device.isActive {
+                let online = isOnlineGF(device.lastSeen)
+                Text((online ? "Online" : "Last seen \(agoTextGF(device.lastSeen))") + (device.battery.map { " · \($0)%" } ?? ""))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if device.switchesOk == false {
+                    Text("One or more switches are off on the phone. Ask \(child.name) to open Guardian Flow Kids.")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                if kidsAppIsOldGF(device.appVersion) {
+                    Text("The Kids app on this phone is old" + (device.appVersion.map { " (version \($0))" } ?? "") + ". Install the newest Kids app so apps, limits and location work.")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            } else {
+                Text(device.isPending ? "Waiting for approval" : device.status)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
