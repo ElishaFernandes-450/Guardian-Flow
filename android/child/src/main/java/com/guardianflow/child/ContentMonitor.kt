@@ -119,7 +119,18 @@ object MonitoredApps {
  * deterrent, not a firewall.
  */
 object WebFilterList {
-    private val explicitWords = listOf("porn", "xxx", "xnxx", "xvideos", "redtube", "onlyfans", "pornhub", "sex.com", "hentai", "omegle")
+    // Brand/domain names and multi-word phrases: unambiguous enough to match as a plain substring,
+    // wherever they show up in the address bar or a search query.
+    private val explicitSubstrings = listOf(
+        "porn", "xxx", "xnxx", "xvideos", "redtube", "onlyfans", "pornhub", "hentai", "omegle",
+        "xhamster", "spankbang", "chaturbate", "stripchat", "bongacams", "livejasmin", "camgirl",
+        "adultfriendfinder", "ashleymadison", "fetlife", "nsfw",
+    )
+    // Short, ambiguous words: matched as a whole word only, so this still catches someone typing
+    // "sex" into a search box without also tripping on "Essex", "Sussex", "unisex", or "sexual
+    // education" - words that happen to contain the same letters.
+    private val explicitWholeWords = listOf("sex", "nude", "nudes", "naked", "escort", "hookup", "hookups")
+    private val wholeWordPattern = Regex("(?:^|[^a-z])(" + explicitWholeWords.joinToString("|") { Regex.escape(it) } + ")(?:[^a-z]|$)")
 
     /** null = not blocked. Otherwise the category name to show on the block screen.
      *  [mode] is the value Guardian Flow's web_filter setting actually uses: allow_all / explicit / approved_only.
@@ -127,7 +138,8 @@ object WebFilterList {
     fun check(url: String?, mode: String, approvedDomains: Set<String> = emptySet()): String? {
         if (url.isNullOrBlank() || mode == "allow_all") return null
         val u = url.lowercase()
-        if (explicitWords.any { u.contains(it) }) return "adult content"
+        if (explicitSubstrings.any { u.contains(it) }) return "adult content"
+        if (wholeWordPattern.containsMatchIn(u)) return "adult content"
         if (mode == "approved_only" && approvedDomains.none { u.contains(it) }) return "not on your parent's approved list"
         return null
     }
