@@ -10,14 +10,17 @@ struct GuardianFlowParentApp: App {
     }
 }
 
-/// Picks sign-in, the lock screen, or the home screen, the same way the Android app's
-/// `MainActivity` + `AppLock` do, based on whether a session is already stored and whether the
-/// app is currently locked.
+/// Picks the boot screen, the one-time welcome carousel, a not-connected notice, sign-in, the
+/// setup wizard, the lock screen, or the home screen — the same order as Android's `MainActivity`
+/// `route()` + `AppLock` — based on whether this build is configured, whether a session is
+/// already stored, and whether the app is currently locked.
 struct RootScreen: View {
     private let client = SupabaseClient(
         cfg: SupabaseConfig.fromInfoPlist(),
         store: KeychainSessionStore(name: "parent")
     )
+    @State private var booting = true
+    @State private var welcomed = UserDefaults.standard.bool(forKey: "gf_welcomed")
     @State private var signedIn: Bool?
     @State private var setupNeeded = false
     @StateObject private var appLock = AppLock.shared
@@ -31,7 +34,16 @@ struct RootScreen: View {
 
     var body: some View {
         Group {
-            if let signedIn {
+            if booting {
+                BootScreen(onRetry: { Task { await bootCheck() } })
+            } else if !welcomed {
+                WelcomeScreen(onDone: {
+                    UserDefaults.standard.set(true, forKey: "gf_welcomed")
+                    welcomed = true
+                })
+            } else if !client.isConfigured {
+                NotConnectedScreen()
+            } else if let signedIn {
                 if signedIn {
                     if setupNeeded {
                         SetupWizard(onDone: {
@@ -61,15 +73,7 @@ struct RootScreen: View {
                 ProgressView()
             }
         }
-        .task {
-            let has = await client.hasSession
-            signedIn = has
-            if has {
-                appLock.started = true
-                setupNeeded = parentSetupNeeded(lock: lock)
-                appLock.locked = hasLockMethod
-            }
-        }
+        .task { await bootCheck() }
         .onChange(of: scenePhase) { phase in
             guard signedIn == true, !setupNeeded, appLock.started, !appLock.locked, hasLockMethod else { return }
             switch phase {
@@ -86,6 +90,18 @@ struct RootScreen: View {
             default: break
             }
         }
+    }
+
+    private func bootCheck() async {
+        booting = true
+        let has = await client.hasSession
+        signedIn = has
+        if has {
+            appLock.started = true
+            setupNeeded = parentSetupNeeded(lock: lock)
+            appLock.locked = hasLockMethod
+        }
+        booting = false
     }
 }
 
