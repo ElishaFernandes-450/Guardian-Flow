@@ -28,6 +28,11 @@ struct ActivityLogScreen: View {
     var body: some View {
         List {
             Section {
+                Text("What \(child.name) had open").font(.headline)
+                Text("Text only — the app name and the screen's title, sent quietly about every 2 minutes. No picture. Fills in only once Activity log is turned on in \(child.name)'s phone settings.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
                 HStack {
                     Button {
                         day = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day
@@ -49,7 +54,7 @@ struct ActivityLogScreen: View {
             if loading {
                 Section { ProgressView() }
             } else if rows.isEmpty {
-                Section { Text("Nothing logged for this day.").foregroundStyle(.secondary) }
+                Section { Text("Nothing yet for this day. It only fills in once Activity log is turned on in \(child.name)'s settings.").foregroundStyle(.secondary) }
             } else {
                 Section {
                     ForEach(rows) { row in
