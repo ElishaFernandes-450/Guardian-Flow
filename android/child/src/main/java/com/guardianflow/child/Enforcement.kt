@@ -507,6 +507,56 @@ class EnforcementService : Service() {
         }
     }
 
+    /**
+     * "15 minutes and 5 minutes before time runs out" - the daily limit, the current app's own limit, and
+     * downtime/school about to start. Each fires at most once per day (tracked in prefs, so it survives this
+     * service restarting), as a plain notification - it never interrupts or covers the screen the way an
+     * actual lock does.
+     */
+    private fun maybeTimeAlerts(p: Policy, zdt: ZonedDateTime, totalUsedSec: Int, fg: String?, appUsedSec: Int) {
+        val today = zdt.toLocalDate().toString()
+        val prefs = ChildDeps.get(this).prefs
+        fun fireOnce(key: String, title: String, body: String) {
+            val k = "ta_${key}_$today"
+            if (prefs.getBoolean(k, false)) return
+            prefs.edit().putBoolean(k, true).apply()
+            notifyTimeAlert(title, body)
+        }
+        PolicyEngine.dailyLimitMinutes(p, zdt.toLocalDate())?.let { dailyMin ->
+            val remain = dailyMin * 60 - totalUsedSec
+            if (remain in 1..300) fireOnce("daily5", "5 minutes left today", "Your daily screen time limit is almost up.")
+            else if (remain in 301..900) fireOnce("daily15", "15 minutes left today", "Your daily screen time limit is almost up.")
+        }
+        if (fg != null) p.appLimitMinutes[fg]?.let { limit ->
+            val remain = limit * 60 - appUsedSec
+            if (remain in 1..300) fireOnce("app5_$fg", "5 minutes left for this app", "Time for this app is almost up.")
+            else if (remain in 301..900) fireOnce("app15_$fg", "15 minutes left for this app", "Time for this app is almost up.")
+        }
+        val nowMin = zdt.hour * 60 + zdt.minute
+        fun minsUntil(start: Int): Int { val d = start - nowMin; return if (d < 0) d + 1440 else d }
+        if (p.downtimeEnabled) {
+            val until = minsUntil(p.downtimeStartMin)
+            if (until in 0..5) fireOnce("downtime5", "Downtime starts soon", "Your screen-free time begins in a few minutes.")
+            else if (until in 6..15) fireOnce("downtime15", "Downtime starts soon", "Your screen-free time begins in about 15 minutes.")
+        }
+        if (p.schoolEnabled && zdt.dayOfWeek.value in p.schoolDays) {
+            val until = minsUntil(p.schoolStartMin)
+            if (until in 0..5) fireOnce("school5", "School time starts soon", "School mode begins in a few minutes.")
+            else if (until in 6..15) fireOnce("school15", "School time starts soon", "School mode begins in about 15 minutes.")
+        }
+    }
+
+    private fun notifyTimeAlert(title: String, body: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(NotificationChannel("gf_timealert", "Time warnings", NotificationManager.IMPORTANCE_DEFAULT))
+            val n: Notification = androidx.core.app.NotificationCompat.Builder(this, "gf_timealert")
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(title).setContentText(body)
+                .setAutoCancel(true).build()
+            nm.notify(4100 + (title.hashCode() and 0xff), n)
+        } catch (e: Exception) {}
+    }
+
     private fun askMore() {
         scope.launch { try { ChildDeps.get(applicationContext).repo.requestMoreTime(15) } catch (e: Exception) { /* parent can still see rules */ } }
     }
@@ -662,6 +712,7 @@ class EnforcementService : Service() {
                     delay(2000); continue
                 }
                 val zdt = ZonedDateTime.now(zone)
+                if (p != null && awake) maybeTimeAlerts(p, zdt, u.total, fg, if (fg != null) u.perApp[fg] ?: 0 else 0)
 
                 // The pages that can uninstall Guardian Flow or switch off its device admin are locked behind the parent's code.
                 if (p != null && awake && fg != null && SettingsGuard.isProtectedPage(fg, u.foregroundClass) && now > prefs.getLong("settings_ok_until", 0L)) {
