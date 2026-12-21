@@ -29,6 +29,20 @@ public struct DeviceRow: Equatable, Identifiable {
     public let status: String
     public let approved: Bool
     public let pendingExpires: Date?
+    /// When the phone last checked in with the server. Nil if it never has (or the field wasn't asked for).
+    public let lastSeen: Date?
+    /// True if every permission the phone has reported is turned on, false if any is off, nil if it has
+    /// reported none yet. Mirrors Android's own `switchesOk` derivation from the `permissions` column.
+    public let switchesOk: Bool?
+    public let battery: Int?
+    public let appVersion: String?
+
+    public init(id: String, childId: String, name: String, status: String, approved: Bool, pendingExpires: Date?,
+                lastSeen: Date? = nil, switchesOk: Bool? = nil, battery: Int? = nil, appVersion: String? = nil) {
+        self.id = id; self.childId = childId; self.name = name; self.status = status
+        self.approved = approved; self.pendingExpires = pendingExpires
+        self.lastSeen = lastSeen; self.switchesOk = switchesOk; self.battery = battery; self.appVersion = appVersion
+    }
 
     public var isPending: Bool { status == "pending" }
     public var isActive: Bool { status == "active" }
@@ -118,7 +132,7 @@ public actor ParentFamily {
     }
 
     public func devices() async -> ApiResult<[DeviceRow]> {
-        (await client.select(table: "devices", query: "select=id,child_id,name,status,approved_at,pending_expires_at&status=neq.revoked&order=created_at.asc"))
+        (await client.select(table: "devices", query: "select=id,child_id,name,status,last_seen_at,approved_at,pending_expires_at,battery_level,permissions,app_version&status=neq.revoked&order=created_at.asc"))
             .map { rows in
                 let now = Date()
                 return try rows.compactMap { row -> DeviceRow? in
@@ -133,7 +147,16 @@ public actor ParentFamily {
                     // A pending row whose code already expired is as good as gone - don't show it.
                     if status == "pending", let pendingExpires, pendingExpires < now { return nil }
                     let approved = !((o["approved_at"] == nil) || (o["approved_at"] is NSNull))
-                    return DeviceRow(id: id, childId: childId, name: name, status: status, approved: approved, pendingExpires: pendingExpires)
+                    let lastSeen = (o["last_seen_at"] as? String).flatMap(parseIso8601GF)
+                    let battery = (o["battery_level"] as? NSNumber)?.intValue
+                    let appVersion = o["app_version"] as? String
+                    var switchesOk: Bool? = nil
+                    if let perms = o["permissions"] as? [String: Any], !perms.isEmpty {
+                        switchesOk = perms.values.allSatisfy { ($0 as? NSNumber)?.boolValue ?? (($0 as? Bool) ?? false) }
+                    }
+                    return DeviceRow(id: id, childId: childId, name: name, status: status, approved: approved,
+                                      pendingExpires: pendingExpires, lastSeen: lastSeen, switchesOk: switchesOk,
+                                      battery: battery, appVersion: appVersion)
                 }
             }
     }

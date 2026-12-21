@@ -3,6 +3,13 @@ import GFCore
 
 @main
 struct GuardianFlowParentApp: App {
+    init() {
+        // Must happen before the app finishes launching, so this runs here rather than in a
+        // view's .task. See DeviceWatch.swift for how little iOS actually promises once
+        // registered - this is best-effort, unlike Android's WorkManager-based check.
+        DeviceWatch.registerBackgroundTask()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootScreen()
@@ -49,6 +56,7 @@ struct RootScreen: View {
                         SetupWizard(onDone: {
                             UserDefaults.standard.set(true, forKey: "gf_parent_setup_done")
                             setupNeeded = parentSetupNeeded(lock: lock)
+                            Task { await DeviceWatch.requestNotificationPermissionIfNeeded() }
                         })
                     } else if appLock.locked {
                         LockScreen(onSignOutToPassword: {
@@ -83,10 +91,12 @@ struct RootScreen: View {
                 // this one setting governs both here; the idle timeout below is what still locks
                 // things after a screen-off if this is left off.
                 if lock.lockOnLeave { appLock.locked = true }
+                DeviceWatch.scheduleNext()
             case .active:
                 if PinRules.idleExpired(idleMs: appLock.idleMs(), timeoutMinutes: lock.timeoutMin) {
                     appLock.locked = true
                 }
+                Task { await DeviceWatch.runCheck(client: client) }
             default: break
             }
         }
@@ -100,6 +110,8 @@ struct RootScreen: View {
             appLock.started = true
             setupNeeded = parentSetupNeeded(lock: lock)
             appLock.locked = hasLockMethod
+            // Foreground is the one time this check is dependable on iOS - see DeviceWatch.swift.
+            Task { await DeviceWatch.runCheck(client: client) }
         }
         booting = false
     }
