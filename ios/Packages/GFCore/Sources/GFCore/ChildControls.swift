@@ -29,6 +29,12 @@ public struct ChildControls: Equatable {
     public let webFilter: String
     public let safesearch: String
     public let emergency: [EmergencyContact]
+    public let monitorCalls: Bool
+    public let monitorMessages: Bool
+    public let callsIncoming: Bool
+    public let callsOutgoing: Bool
+    public let recordCalls: Bool
+    public let smartAlerts: Bool
 
     public init(
         lockedAt: Date?, lockMode: String = "emergency_only", bonusUntil: Date?,
@@ -37,7 +43,10 @@ public struct ChildControls: Equatable {
         downtimeEnabled: Bool = false, downtimeStart: String = "21:00", downtimeEnd: String = "07:00",
         schoolEnabled: Bool = false, schoolStart: String = "08:00", schoolEnd: String = "15:00",
         webFilter: String = "explicit", safesearch: String = "filter",
-        emergency: [EmergencyContact] = []
+        emergency: [EmergencyContact] = [],
+        monitorCalls: Bool = false, monitorMessages: Bool = false,
+        callsIncoming: Bool = true, callsOutgoing: Bool = true,
+        recordCalls: Bool = false, smartAlerts: Bool = false
     ) {
         self.lockedAt = lockedAt; self.lockMode = lockMode; self.bonusUntil = bonusUntil
         self.dailyEnabled = dailyEnabled; self.weekly = weekly
@@ -46,6 +55,9 @@ public struct ChildControls: Equatable {
         self.schoolEnabled = schoolEnabled; self.schoolStart = schoolStart; self.schoolEnd = schoolEnd
         self.webFilter = webFilter; self.safesearch = safesearch
         self.emergency = emergency
+        self.monitorCalls = monitorCalls; self.monitorMessages = monitorMessages
+        self.callsIncoming = callsIncoming; self.callsOutgoing = callsOutgoing
+        self.recordCalls = recordCalls; self.smartAlerts = smartAlerts
     }
 
     public var isLocked: Bool { lockedAt != nil }
@@ -166,7 +178,13 @@ private func parseChildControls(_ row: [String: Any]) -> ChildControls {
         schoolEnd: String(((row["school_end"] as? String) ?? "15:00").prefix(5)),
         webFilter: (row["web_filter"] as? String) ?? "explicit",
         safesearch: (row["safesearch"] as? String) ?? "filter",
-        emergency: emergency
+        emergency: emergency,
+        monitorCalls: (row["monitor_calls_enabled"] as? Bool) ?? false,
+        monitorMessages: (row["monitor_messages_enabled"] as? Bool) ?? false,
+        callsIncoming: (row["calls_incoming_enabled"] as? Bool) ?? true,
+        callsOutgoing: (row["calls_outgoing_enabled"] as? Bool) ?? true,
+        recordCalls: (row["record_calls_enabled"] as? Bool) ?? false,
+        smartAlerts: (row["smart_alerts_enabled"] as? Bool) ?? false
     )
 }
 

@@ -146,6 +146,15 @@ struct ChildDetailScreen: View {
                 NavigationLink("Lock screen settings") {
                     LockModeScreen(client: client, child: child)
                 }
+                NavigationLink("Calls & messages") {
+                    CallsMessagesScreen(client: client, child: child, familyId: familyId)
+                }
+                NavigationLink("Smart alerts") {
+                    SmartAlertsScreen(client: client, child: child)
+                }
+                NavigationLink("Call recordings") {
+                    CallRecordingsScreen(client: client, child: child)
+                }
             }
 
             if let error {
