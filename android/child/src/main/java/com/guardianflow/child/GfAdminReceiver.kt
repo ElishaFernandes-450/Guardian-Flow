@@ -15,6 +15,12 @@ import kotlinx.coroutines.launch
  * Android always lets someone turn this off in Settings, so the app tells the parent when that happens.
  */
 class GfAdminReceiver : DeviceAdminReceiver() {
+    override fun onEnabled(context: Context, intent: Intent) {
+        // A no-op unless this phone was actually set up as Device Owner (see DeviceOwnerPolicy) -
+        // the normal "turn on Device administrator" flow never trips this.
+        DeviceOwnerPolicy.applyIfOwner(context.applicationContext)
+    }
+
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =
         "If you turn this off, your parent is told and Guardian Flow Kids becomes easy to remove."
 

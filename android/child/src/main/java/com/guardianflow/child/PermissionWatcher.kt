@@ -38,6 +38,10 @@ object Sync {
         // it as "activity_log" — no separate line needed.
         Perm.values().filter { it.required }.forEach { perms.put(it.name.lowercase(), PermissionChecks.isGranted(ctx, it, admin)) }
         EnforcementService.start(ctx)
+        // Cheap, idempotent, and only ever does anything on a phone deliberately set up as Device
+        // Owner - a belt-and-suspenders re-apply in case the one-time onEnabled() trigger was
+        // somehow missed (e.g. a very old Android build where it fires differently).
+        DeviceOwnerPolicy.applyIfOwner(ctx)
         perms.put("enforcement", EnforcementService.isRunning(prefs, 120_000L))
         val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val battery = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
@@ -84,6 +88,9 @@ object Sync {
     }
 
     private fun releaseDeviceAdmin(ctx: Context) {
+        // If this phone was set up as Device Owner (see DeviceOwnerPolicy), undo that first - it is
+        // its own thing, separate from plain Device Admin, and removeActiveAdmin below does not touch it.
+        DeviceOwnerPolicy.releaseIfOwner(ctx)
         try {
             val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
             val admin = ComponentName(ctx, GfAdminReceiver::class.java)
