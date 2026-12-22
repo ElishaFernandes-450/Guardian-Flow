@@ -49,6 +49,7 @@ data class Controls(
     val monitorCalls: Boolean = false, val monitorMessages: Boolean = false,
     val callsIncoming: Boolean = true, val callsOutgoing: Boolean = true,
     val recordCalls: Boolean = false, val smartAlerts: Boolean = false,
+    val blockedWords: List<String> = emptyList(),
 ) {
     val locked: Boolean get() = lockedAt != null
     fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
@@ -68,7 +69,7 @@ data class InstApp(val packageId: String, val name: String, val firstSeen: Insta
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
 data class UsageApp(val name: String, val seconds: Int, val packageId: String? = null)
 data class DayTotal(val date: LocalDate, val seconds: Int)
-data class Notice(val title: String, val body: String, val createdAt: Instant?)
+data class Notice(val id: String, val title: String, val body: String, val createdAt: Instant?, val type: String, val severity: String)
 data class NewCode(val code: String, val expiresAt: Instant)
 data class ActivityRow(val packageId: String, val appName: String, val title: String, val startedAt: Instant, val endedAt: Instant)
 data class CallLogRow(val number: String, val direction: String, val startedAt: Instant?, val durationSec: Int?)
@@ -193,6 +194,7 @@ class ParentRepo(val client: SupabaseClient) {
             monitorCalls = o.optBoolean("monitor_calls_enabled", false), monitorMessages = o.optBoolean("monitor_messages_enabled", false),
             callsIncoming = o.optBoolean("calls_incoming_enabled", true), callsOutgoing = o.optBoolean("calls_outgoing_enabled", true),
             recordCalls = o.optBoolean("record_calls_enabled", false), smartAlerts = o.optBoolean("smart_alerts_enabled", false),
+            blockedWords = (o.optJSONArray("blocked_words") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { a.optString(it) } },
         )
     }
 
@@ -204,6 +206,11 @@ class ParentRepo(val client: SupabaseClient) {
 
     suspend fun setEmergencyContacts(childId: String, list: List<Pair<String, String>>): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("emergency_contacts", JSONArray().also { a -> list.forEach { (n, num) -> a.put(JSONObject().put("name", n).put("number", num)) } }))
+
+    /** The parent's own "Blocked words" list - on top of the app's small built-in profanity baseline, checked
+     *  against chat messages and browser addresses/searches on the child's phone either way. */
+    suspend fun setBlockedWords(childId: String, words: List<String>): ApiResult<Unit> =
+        updateControls(childId, JSONObject().put("blocked_words", JSONArray().also { a -> words.forEach { a.put(it) } }))
 
     // ───────── calls, messages, smart alerts, call recordings ─────────
 
@@ -391,8 +398,12 @@ class ParentRepo(val client: SupabaseClient) {
             a.objects().firstOrNull()?.let { LocPoint(it.getDouble("lat"), it.getDouble("lng"), if (it.isNull("accuracy_m")) null else it.getDouble("accuracy_m"), it.instant("recorded_at")) }
         }
 
+    /** Up to 100 so the Notifications page has something real to scroll through, not just the last handful. */
     suspend fun notices(): ApiResult<List<Notice>> =
-        client.select("notifications", "select=title,body,created_at&order=created_at.desc&limit=20").map { a ->
-            a.objects().map { Notice(it.optString("title", ""), it.optString("body", ""), it.instant("created_at")) }
+        client.select("notifications", "select=id,title,body,created_at,type,severity&order=created_at.desc&limit=100").map { a ->
+            a.objects().map { Notice(it.getString("id"), it.optString("title", ""), it.optString("body", ""), it.instant("created_at"), it.optString("type", "device_event"), it.optString("severity", "info")) }
         }
+
+    suspend fun deleteNotice(id: String): ApiResult<Unit> = client.delete("notifications", "id=eq.$id")
+    suspend fun deleteAllNotices(): ApiResult<Unit> = client.delete("notifications", "id=not.is.null")
 }

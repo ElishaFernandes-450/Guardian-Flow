@@ -41,6 +41,12 @@ object FlaggedKeywords {
         Triple("bullying", "medium", listOf("kill yourself", "everyone hates you", "you're worthless", "ugly loser")),
         Triple("illegal activity", "medium", listOf("how to hack", "steal from", "shoplift", "fake id", "without getting caught")),
         Triple("meeting a stranger", "high", listOf("meet up irl", "don't tell your parents", "keep this a secret", "our secret", "send your address")),
+        // Pirated or booby-trapped software - cracked apps and "mod APKs" are a common way malware
+        // ends up on a kid's phone, so this is treated as a safety category, not just a rules one.
+        Triple("malicious or pirated software", "high", listOf(
+            "cracked apk", "crack apk", "modded apk", "mod apk", "nulled", "warez", "keygen",
+            "download cracked", "premium unlocked apk", "hacked game download", "remove license key",
+        )),
     )
 
     /** Returns (risk, category) for the first thing matched, or null when nothing in [text] matched. */
@@ -145,6 +151,30 @@ object WebFilterList {
     }
 }
 
+/**
+ * A short, built-in baseline of common profanity, plus whatever the parent has added themselves in
+ * the "Blocked words" list in Family controls (the "blocked_words" column on child_controls, synced
+ * down into policy_controls like everything else there). Honest limit: this list is never going to
+ * be exhaustive on its own - it is meant as a small starting point, with the parent's own additions
+ * doing most of the real work for words specific to their own child.
+ */
+object BlockedWordsFilter {
+    private val builtIn = listOf("fuck", "shit", "bitch", "asshole", "bastard", "dumbass", "crackhead")
+
+    /** Matches a whole word only (so "shitake" or "classic" don't trip it), case-insensitive. */
+    fun find(text: String, parentWords: List<String>): String? {
+        if (text.isBlank()) return null
+        val all = (builtIn + parentWords.map { it.trim().lowercase() }).filter { it.isNotBlank() }.distinct()
+        if (all.isEmpty()) return null
+        val lower = text.lowercase()
+        for (w in all) {
+            val pattern = Regex("(?:^|[^a-z0-9])" + Regex.escape(w) + "(?:[^a-z0-9]|$)")
+            if (pattern.containsMatchIn(lower)) return w
+        }
+        return null
+    }
+}
+
 /** Holds content-alert rows (with an optional screengrab already uploaded) until the next sync. */
 object ContentAlertBuffer {
     private const val KEY = "content_alert_buffer"
@@ -166,12 +196,15 @@ object ContentAlertBuffer {
         return false
     }
 
+    /** [kind] is "chat" (a flagged message/search in a monitored app) or "site" (a website the web
+     *  filter or safety/blocked-words check stopped). Only used, at upload time, to decide whether
+     *  this also becomes a real notification for the parent - see uploadContentMonitoring below. */
     @Synchronized
-    fun add(ctx: Context, pkg: String, appName: String, risk: String, category: String, snippet: String, screenshotPath: String?) {
+    fun add(ctx: Context, pkg: String, appName: String, risk: String, category: String, snippet: String, screenshotPath: String?, kind: String = "chat") {
         val prefs = ChildDeps.get(ctx).prefs
         val arr = read(prefs)
         arr.put(JSONObject().put("pkg", pkg).put("app", appName).put("risk", risk).put("category", category)
-            .put("snippet", snippet.take(400)).put("path", screenshotPath ?: JSONObject.NULL))
+            .put("snippet", snippet.take(400)).put("path", screenshotPath ?: JSONObject.NULL).put("kind", kind))
         while (arr.length() > CAP) arr.remove(0)
         prefs.edit().putString(KEY, arr.toString()).apply()
     }
@@ -259,14 +292,28 @@ suspend fun ChildRepo.uploadContentMonitoring(familyId: String, childId: String,
     val alerts = ContentAlertBuffer.drain(prefs)
     for (i in 0 until alerts.length()) {
         val o = alerts.optJSONObject(i) ?: continue
+        val appName = o.optString("app").take(80)
+        val category = o.optString("category", "other")
+        val risk = o.optString("risk", "low")
         val row = JSONObject()
             .put("family_id", familyId).put("child_id", childId).put("device_id", deviceId)
-            .put("app_package", o.optString("pkg").take(160)).put("app_name", o.optString("app").take(80))
-            .put("risk", o.optString("risk", "low")).put("category", o.optString("category", "other"))
+            .put("app_package", o.optString("pkg").take(160)).put("app_name", appName)
+            .put("risk", risk).put("category", category)
             .put("snippet", o.optString("snippet"))
             .put("screenshot_path", if (o.isNull("path")) JSONObject.NULL else o.optString("path"))
         val r = client.insert("content_alerts", row)
         if (r is ApiResult.Err) return r
+        // A website block always tells the family right away; a flagged chat/search match does too,
+        // but only once it is "high" risk - a "medium" one (e.g. drugs talk) still goes into
+        // content_alerts above, just without also lighting up the Notifications list for it.
+        val kind = o.optString("kind", "chat")
+        if (kind == "site" || risk == "high") {
+            val type = if (kind == "site") "blocked_attempt" else "content_alert"
+            val title = if (kind == "site") "A site was blocked" else "Possible $category flagged"
+            val body = if (kind == "site") "$appName tried to open a blocked site ($category)."
+                else "$appName: something matched the $category filter."
+            try { notifyFamily(familyId, childId, deviceId, type, "warning", title, body) } catch (e: Exception) { /* content_alerts row above still went through */ }
+        }
     }
     val msgs = MessageLogBuffer.drain(prefs)
     for (i in 0 until msgs.length()) {
@@ -282,6 +329,21 @@ suspend fun ChildRepo.uploadContentMonitoring(familyId: String, childId: String,
     }
     return ApiResult.Ok(Unit)
 }
+
+/**
+ * A real row in `notifications` - the thing that actually puts something in front of the parent the
+ * next time they open the app, not just a log entry sitting quietly in content_alerts that they would
+ * have to go looking for. [type] must be one the server already allows a device to raise:
+ * "blocked_attempt" for a website the child was stopped from opening, "content_alert" for a flagged
+ * keyword match. There is no push notification here (this app uses no Firebase or similar service) -
+ * it shows up in the Parent app's own Notifications list.
+ */
+suspend fun ChildRepo.notifyFamily(familyId: String, childId: String, deviceId: String, type: String, severity: String, title: String, body: String): ApiResult<Unit> =
+    client.insert(
+        "notifications",
+        JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId)
+            .put("type", type).put("severity", severity).put("title", title.take(160)).put("body", body.take(1000)),
+    ).map { Unit }
 
 /** The one-time notice shown the first time a content alert fires on this phone, so it's never a complete surprise later. Mirrors how the Device admin warning is handled: told once, plainly. */
 fun notifyContentAlertOnce(ctx: Context) {

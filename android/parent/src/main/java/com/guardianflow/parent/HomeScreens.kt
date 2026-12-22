@@ -115,7 +115,7 @@ private fun isOnline(t: Instant?) = t != null && Duration.between(t, Instant.now
 
 // ───────────────────────── home ─────────────────────────
 
-internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, ActivityLog, CallsMessages, SmartAlerts, CallRecordings }
+internal enum class Sub { TimeLimits, AppLimits, Schedules, Device, Web, Account, Security, Family, AccessCode, Emergency, ActivityLog, CallsMessages, SmartAlerts, CallRecordings, Notifications }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -126,7 +126,6 @@ internal fun HomeScreen(
 ) {
     val tab = Tab.values()[tabIndex.coerceIn(0, Tab.values().size - 1)]
     var selected by remember { mutableIntStateOf(0) }
-    var showNotices by remember { mutableStateOf(false) }
     var sub by remember { mutableStateOf<Sub?>(null) }
     var bonusSheet by remember { mutableStateOf(false) }
     var focusPkg by remember { mutableStateOf<String?>(null) }
@@ -221,7 +220,7 @@ internal fun HomeScreen(
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 TopBar(child?.name ?: "Guardian Flow Parents", idx, recent, me?.email ?: "?",
-                    onChip = { scope.launch { drawerState.open() } }, onBell = { showNotices = true }, onProfile = { sub = Sub.Account })
+                    onChip = { scope.launch { drawerState.open() } }, onBell = { sub = Sub.Notifications }, onProfile = { sub = Sub.Account })
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         Tab.ScreenTime ->
@@ -263,6 +262,14 @@ internal fun HomeScreen(
                 AccessCodeScreen(child, repo, onBack = { sub = null })
             } else if (s == Sub.ActivityLog && child != null) {
                 ActivityLogScreen(child, me?.familyId, repo, onBack = { sub = null })
+            } else if (s == Sub.Notifications) {
+                NotificationsScreen(
+                    data.notices,
+                    onDelete = { n -> data.notices = data.notices.filter { it.id != n.id }; scope.launch { repo.deleteNotice(n.id) } },
+                    onClearAll = { val had = data.notices; data.notices = emptyList(); scope.launch { val r = repo.deleteAllNotices(); if (r is ApiResult.Err) data.notices = had } },
+                    onRefresh = { refreshNow() },
+                    onBack = { sub = null },
+                )
             } else if (s != null && child != null) {
                 if (c == null) {
                     FlScreen("Loading", onBack = { sub = null }) {
@@ -282,7 +289,7 @@ internal fun HomeScreen(
                     Sub.CallsMessages -> CallsMessagesScreen(child, me?.familyId, c, repo, { p -> save(p) }, onBack = { sub = null })
                     Sub.SmartAlerts -> SmartAlertsScreen(child, c, repo, { p -> save(p) }, onBack = { sub = null })
                     Sub.CallRecordings -> CallRecordingsScreen(child, c, repo, onBack = { sub = null })
-                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.ActivityLog -> {}
+                    Sub.Account, Sub.Security, Sub.Family, Sub.AccessCode, Sub.ActivityLog, Sub.Notifications -> {}
                 }
                 val se = saveError
                 if (se != null) Box(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(14.dp)).background(GfColors.BadSoft).padding(12.dp)) {
@@ -301,24 +308,55 @@ internal fun HomeScreen(
         )
     }
 
-    if (showNotices) {
-        AlertDialog(
-            onDismissRequest = { showNotices = false },
-            title = { Text("Alerts") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (data.notices.isEmpty()) Text("You're all caught up. No notifications.")
-                    data.notices.forEach { n ->
-                        Column {
-                            Text(n.title, fontWeight = FontWeight.SemiBold)
-                            if (n.body.isNotBlank()) Text(n.body, style = MaterialTheme.typography.bodyMedium)
-                            Text(agoText(n.createdAt), style = MaterialTheme.typography.bodySmall, color = GfColors.Muted)
-                        }
+}
+
+/** A full page, not a popup, so there's room to scroll through everything rather than a handful at a time.
+ *  Each row is tinted by severity so a critical one (an SOS, say) stands out from a routine one at a glance. */
+@Composable
+internal fun NotificationsScreen(notices: List<Notice>, onDelete: (Notice) -> Unit, onClearAll: () -> Unit, onRefresh: () -> Unit, onBack: () -> Unit) {
+    var confirmClearAll by remember { mutableStateOf(false) }
+    FlScreen("Notifications", onBack) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (notices.isEmpty()) "You're all caught up" else "${notices.size} notification${if (notices.size != 1) "s" else ""}",
+                color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium,
+            )
+            Row {
+                TextButton(onClick = onRefresh) { Text("Refresh") }
+                if (notices.isNotEmpty()) TextButton(onClick = { confirmClearAll = true }) { Text("Clear all", color = GfColors.Bad) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        notices.forEach { n ->
+            val (bg, dot) = when (n.severity) {
+                "critical" -> GfColors.BadSoft to GfColors.Bad
+                "warning" -> GfColors.WarnSoft to GfColors.Warn
+                else -> GfColors.SoftBlue to GfColors.Muted
+            }
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bg).padding(14.dp)) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(Modifier.padding(top = 7.dp).size(9.dp).clip(CircleShape).background(dot))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(n.title, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        if (n.body.isNotBlank()) Text(n.body, color = GfColors.Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                        Text(agoText(n.createdAt), color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                     }
+                    IconButton(onClick = { onDelete(n) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Close, contentDescription = "Delete", tint = GfColors.Muted) }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showNotices = false }) { Text("Close") } },
-            dismissButton = { TextButton(onClick = { refreshNow() }) { Text("Refresh") } },
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (notices.isEmpty()) FlBlock { Text("Nothing here yet. Things like an SOS, a blocked site, or a flagged message will show up here.", color = GfColors.Muted) }
+        Spacer(Modifier.height(20.dp))
+    }
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Clear all notifications?") },
+            text = { Text("This can't be undone.") },
+            confirmButton = { TextButton(onClick = { confirmClearAll = false; onClearAll() }) { Text("Clear all", color = GfColors.Bad) } },
+            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") } },
         )
     }
 }

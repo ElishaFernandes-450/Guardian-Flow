@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.guardianflow.core.net.ApiResult
 import com.guardianflow.core.theme.GfColors
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -313,18 +314,55 @@ internal fun SchedulesScreen(child: ChildRow, c: Controls, save: (JSONObject) ->
 
 @Composable
 internal fun WebSearchScreen(child: ChildRow, c: Controls, save: (JSONObject) -> Unit, onBack: () -> Unit) {
+    var addWord by remember { mutableStateOf(false) }
     FlScreen("Web and search", onBack) {
         Text("Choose which sites ${child.name} can visit.", color = GfColors.Muted, modifier = Modifier.padding(6.dp))
         FlRadioBlock("Allow all sites", null, c.webFilter == "allow_all") { save(JSONObject().put("web_filter", "allow_all")) }
         FlRadioBlock("Try to block explicit sites", "No filter is perfect, but this should help hide sexually explicit sites", c.webFilter == "explicit") { save(JSONObject().put("web_filter", "explicit")) }
         FlRadioBlock("Only allow approved sites", "You make your own list of approved sites", c.webFilter == "approved_only") { save(JSONObject().put("web_filter", "approved_only")) }
+        Text(
+            "On top of whichever of these you pick, a free built-in safety check (self-harm, weapons, cracked/pirated software, and so on) always runs, on every site.",
+            color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
+        )
         Spacer(Modifier.height(10.dp))
         Text("SafeSearch", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(6.dp))
         FlRadioBlock("Filter", "Helps filter out explicit images, text and links", c.safesearch == "filter") { save(JSONObject().put("safesearch", "filter")) }
         FlRadioBlock("Blur", "Helps blur explicit images, but explicit text and links may show", c.safesearch == "blur") { save(JSONObject().put("safesearch", "blur")) }
         FlRadioBlock("Off", "Shows all relevant results, even if they're explicit", c.safesearch == "off") { save(JSONObject().put("safesearch", "off")) }
+        Spacer(Modifier.height(10.dp))
+        Text("Blocked words", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(6.dp))
+        Text(
+            "On top of a small built-in list of common profanity, add your own words or phrases here. They're checked in chats (when Smart Alerts is on) and in website addresses and searches - always, in every mode above.",
+            color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
+        )
+        c.blockedWords.forEachIndexed { i, w ->
+            FlBlock {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(w, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { save(JSONObject().put("blocked_words", JSONArray().also { a -> c.blockedWords.filterIndexed { j, _ -> j != i }.forEach { a.put(it) } })) }) {
+                        Text("Remove", color = GfColors.Bad)
+                    }
+                }
+            }
+        }
+        if (c.blockedWords.size < 50) FlPill("Add a word", modifier = Modifier.fillMaxWidth(), filled = true, onClick = { addWord = true })
         Spacer(Modifier.height(8.dp))
         SavedOnlyNote()
+    }
+    if (addWord) {
+        var word by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addWord = false },
+            title = { Text("Add a blocked word") },
+            text = { OutlinedTextField(value = word, onValueChange = { word = it.take(40) }, singleLine = true, label = { Text("Word or short phrase") }) },
+            confirmButton = {
+                TextButton(enabled = word.isNotBlank(), onClick = {
+                    save(JSONObject().put("blocked_words", JSONArray().also { a -> (c.blockedWords + word.trim().lowercase()).distinct().forEach { a.put(it) } }))
+                    addWord = false
+                }) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { addWord = false }) { Text("Cancel") } },
+        )
     }
 }
 

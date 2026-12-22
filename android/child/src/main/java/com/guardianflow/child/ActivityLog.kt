@@ -16,8 +16,10 @@ import java.time.Instant
  * A silent, text-only log of which app was open and what its on-screen title said (such as a YouTube video title).
  * On top of that (only when a parent has turned the relevant setting on for this child), it reads the on-screen
  * text of a handful of chat/social/AI apps - for the full message-text log and for free keyword-based Smart
- * Alerts - and the address bar of a few browsers, for the website filter. No picture is taken unless a Smart Alert
- * actually fires, and no password or input field is ever read. Turned on once in Settings; after that it needs no
+ * Alerts - and the address bar of a few browsers, both for the parent's chosen website filter level and for the
+ * same safety keywords/blocked-words list, which are checked on every browser no matter what that filter level
+ * is set to. No picture is taken unless something actually gets flagged or a site gets blocked, and no password
+ * or input field is ever read. Turned on once in Settings; after that it needs no
  * question from the app and shows nothing on the child's phone (beyond the one-time notice in
  * notifyContentAlertOnce).
  */
@@ -89,21 +91,37 @@ class ActivityLogService : AccessibilityService() {
             }
         } else if (pkg in MonitoredApps.browsers) {
             val webFilterMode = controls.optString("web_filter", "allow_all")
-            if (webFilterMode == "allow_all" && !wantMessages) return
             if (now - lastBrowserCheckMs < 2000L) return
             lastBrowserCheckMs = now
             val root = try { rootInActiveWindow } catch (ex: Exception) { null }
             val url = try { MonitoredApps.findUrl(root) } finally { try { root?.recycle() } catch (ex: Exception) {} }
+            val appName = label(pkg)
             // The "background logging of web browsing" the family asked for - one line per site visited,
             // same message_log table and same toggle as chat/social messages, so there is one history to look at.
-            if (wantMessages && !url.isNullOrBlank()) MessageLogBuffer.add(this, pkg, label(pkg), "Visited: $url")
-            if (webFilterMode != "allow_all") {
-                val approved = try {
-                    val arr = JSONArray(ChildDeps.get(this).prefs.getString("approved_domains", "[]") ?: "[]")
-                    (0 until arr.length()).mapNotNull { arr.optString(it) }.toSet()
-                } catch (ex: Exception) { emptySet() }
-                val blocked = WebFilterList.check(url, webFilterMode, approved)
-                ChildDeps.get(this).prefs.edit().putString("blocked_site_category", blocked ?: "").apply()
+            if (wantMessages && !url.isNullOrBlank()) MessageLogBuffer.add(this, pkg, appName, "Visited: $url")
+
+            // Three checks, run every time regardless of the web filter setting: the parent's own
+            // filter level (adult content, or the approved-sites list), the same free keyword safety
+            // net used for chat apps (self-harm, weapons, malicious/pirated software, and so on - a
+            // safety floor, not a "sites style" preference), and the "Blocked words" list (a small
+            // built-in baseline plus whatever the parent has added for this child).
+            val approved = try {
+                val arr = JSONArray(ChildDeps.get(this).prefs.getString("approved_domains", "[]") ?: "[]")
+                (0 until arr.length()).mapNotNull { arr.optString(it) }.toSet()
+            } catch (ex: Exception) { emptySet() }
+            val parentWords = (controls.optJSONArray("blocked_words") ?: JSONArray()).let { arr -> (0 until arr.length()).mapNotNull { arr.optString(it) } }
+            val safetyHit = url?.let { FlaggedKeywords.classify(it) }
+            val wordHit = if (safetyHit == null) url?.let { BlockedWordsFilter.find(it, parentWords) } else null
+            val adultHit = if (safetyHit == null && wordHit == null && webFilterMode != "allow_all") WebFilterList.check(url, webFilterMode, approved) else null
+            val category = safetyHit?.second ?: (if (wordHit != null) "blocked word" else adultHit)
+            val risk = safetyHit?.first ?: (if (wordHit != null) "medium" else if (adultHit != null) "high" else null)
+            ChildDeps.get(this).prefs.edit().putString("blocked_site_category", category ?: "").apply()
+            if (category != null && !url.isNullOrBlank() && !ContentAlertBuffer.seenRecently(pkg, url)) {
+                notifyContentAlertOnce(this)
+                monitorScope.launch {
+                    val path = try { uploadAlertScreenshot() } catch (ex: Exception) { null }
+                    ContentAlertBuffer.add(this@ActivityLogService, pkg, appName, risk ?: "medium", category, "Tried to open: $url", path, kind = "site")
+                }
             }
         }
     }
