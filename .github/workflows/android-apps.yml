@@ -2,7 +2,10 @@ name: Guardian Flow Android apps
 
 # Builds the two DEMO apps in android/ (Guardian Flow Kids and Guardian Flow parent),
 # runs the unit tests and Android lint. Free: GitHub Actions is free for public repositories.
-# No secrets are used. APKs are signed with Android's automatic DEBUG key: only for trying on your own phones.
+# APKs are signed with a fixed keystore kept in repo secrets (GF_KEYSTORE_BASE64/GF_KEYSTORE_PASSWORD/
+# GF_KEY_ALIAS), not Android's auto-generated per-machine debug key, so a new build installs as an UPDATE
+# over the last one instead of needing an uninstall first. If those three secrets are missing, the build
+# still succeeds using Android's normal debug key (just back to needing an uninstall for that one build).
 on:
   push:
     branches: [main]
@@ -44,10 +47,24 @@ jobs:
           if [ -n "$SUPABASE_ANON_KEY" ]; then k="$SUPABASE_ANON_KEY"; case "$k" in eyJ*) t=jwt-style;; sb_publishable_*) t=publishable;; sb_secret_*) t=SECRET-KEY-WRONG;; *) t=unknown;; esac; echo "SUPABASE_ANON_KEY: set, type=$t, length=${#k}"; else echo "SUPABASE_ANON_KEY: MISSING"; fi
       - name: Unit tests
         run: gradle -p android :core:testDebugUnitTest --no-daemon --stacktrace
+      - name: Decode the signing keystore, if one is set up (never prints the password)
+        env:
+          GF_KEYSTORE_BASE64: ${{ secrets.GF_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$GF_KEYSTORE_BASE64" ]; then
+            echo "$GF_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/gf-release.jks"
+            echo "GF_KEYSTORE_PATH=$RUNNER_TEMP/gf-release.jks" >> "$GITHUB_ENV"
+            echo "Signing keystore: found, builds will install as updates over each other."
+          else
+            echo "Signing keystore: not set up yet (GF_KEYSTORE_BASE64 secret is missing) - using Android's normal debug key for this build, so it will need an uninstall before it installs."
+          fi
       - name: Build both debug APKs
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          GF_KEYSTORE_PASSWORD: ${{ secrets.GF_KEYSTORE_PASSWORD }}
+          GF_KEY_ALIAS: ${{ secrets.GF_KEY_ALIAS }}
+          GF_VERSION_CODE: ${{ github.run_number }}
         run: gradle -p android :child:assembleDebug :parent:assembleDebug --no-daemon --stacktrace
       - name: Android lint (report only, does not stop the build)
         continue-on-error: true

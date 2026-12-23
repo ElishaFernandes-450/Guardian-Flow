@@ -7,17 +7,33 @@ android {
     namespace = "com.guardianflow.parent"
     compileSdk = 34
 
+    // See the matching comment in child/build.gradle.kts - same reasoning, same env vars, kept in step so
+    // the parent and kids app version numbers stay comparable build-for-build.
+    val gfVersionCode = (System.getenv("GF_VERSION_CODE")?.toIntOrNull()) ?: 1
+
     defaultConfig {
         applicationId = "com.guardianflow.parent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.11.0"
+        versionCode = gfVersionCode
+        versionName = "0.11.$gfVersionCode"
         // Public values (the anon key is protected by the database's row-level security). Never a secret key.
         fun cfg(name: String): String =
             ((project.findProperty(name) as String?) ?: System.getenv(name) ?: "").replace("\"", "").replace("\\", "").trim()
         buildConfigField("String", "SUPABASE_URL", "\"${cfg("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${cfg("SUPABASE_ANON_KEY")}\"")
+    }
+    signingConfigs {
+        // Same fixed-signing-key fix as the kids app - see that file's comment for why this matters.
+        val ksPath = System.getenv("GF_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            getByName("debug") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("GF_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("GF_KEY_ALIAS")
+                keyPassword = System.getenv("GF_KEYSTORE_PASSWORD")
+            }
+        }
     }
     buildTypes {
         release {
