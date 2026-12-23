@@ -123,4 +123,6 @@ jobs:
             "https://guardianflow-updates.pages.dev/GF-Parent.apk" \
             "$KIDS_SHA" "$PARENT_SHA" > out/update.json
           cat out/update.json
+          # Create the Cloudflare Pages project the first time (harmless if it already exists).
+          npx --yes wrangler@3 pages project create guardianflow-updates --production-branch=main || true
           npx --yes wrangler@3 pages deploy out --project-name=guardianflow-updates --branch=main --commit-dirty=true
