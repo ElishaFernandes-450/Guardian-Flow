@@ -208,12 +208,16 @@ internal fun PermissionsScreen(
             Text("Keep these OFF in your phone's settings:", fontWeight = FontWeight.Bold, color = GfColors.Navy)
             Text("Battery saver or \"Restricted\" battery for Guardian Flow Kids, and \"Pause app activity if unused\" (or \"Remove permissions if app is unused\"). If they are on, Android can switch the controls off.", style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink)
         }
-        if (requiredLeft > 0) {
+        // Android's "allow restricted settings" screen (the one with the three dots) only exists for the
+        // Activity log switch (it uses Accessibility, which Android blocks for apps installed from a file).
+        // Every other switch here opens its own normal settings page and was never subject to that block, so
+        // this card used to send people hunting for three dots that were never going to be there.
+        if (state[Perm.ACTIVITY_LOG] != true) {
             GfCard(tint = GfColors.SoftBlue, borderColor = GfColors.SoftBlue) {
-                Text("Android says \"restricted\" or \"denied\"?", fontWeight = FontWeight.Bold, color = GfColors.Navy)
+                Text("Activity log switch greyed out or won't turn on?", fontWeight = FontWeight.Bold, color = GfColors.Navy)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Because this app was installed from a file, Android may block some switches at first. There is a simple fix.",
+                    "Because this app was installed from a file, Android blocks this one switch at first. There is a simple fix.",
                     style = MaterialTheme.typography.bodyMedium, color = GfColors.Ink,
                 )
                 GfTextButton("Show me the fix", onClick = { showHelp = true })
@@ -323,7 +327,9 @@ internal fun PermissionsScreen(
                         "2. Tap the three dots (⋮) at the top right.\n" +
                         "3. Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.\n" +
                         "4. Come back here and try the switch again.\n\n" +
-                        "If you do not see the three dots, switch the permission once first so Android shows them."
+                        "Some phones do not show the three dots at all - that is fine, it just means this phone " +
+                        "does not block the switch that way. Close this, tap \"Turn on\" for Activity log again, " +
+                        "and go straight to the Accessibility list to turn it on there."
                 )
             },
             confirmButton = {
