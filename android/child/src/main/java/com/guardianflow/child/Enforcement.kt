@@ -60,7 +60,7 @@ object PolicyStore {
     private fun mins(t: String?, fallback: Int): Int =
         try { LocalTime.parse((t ?: "").take(5)).let { it.hour * 60 + it.minute } } catch (e: Exception) { fallback }
 
-    fun parse(controls: JSONObject, rules: JSONArray, locationSharing: Boolean = false): Policy {
+    fun parse(controls: JSONObject, rules: JSONArray, locationSharing: Boolean = false, appCategories: Map<String, String> = emptyMap()): Policy {
         val keys = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         val w = controls.optJSONObject("weekly_limits")
         val days = controls.optJSONArray("school_days")
@@ -73,6 +73,14 @@ object PolicyStore {
             when (r.optString("rule", "")) {
                 "block" -> blocked.add(pkg); "allow" -> unlimited.add(pkg)
                 "limit" -> if (!r.isNull("daily_limit_minutes")) limits[pkg] = r.optInt("daily_limit_minutes")
+            }
+        }
+        // A whole category the parent blocked (Games, Social, etc.) blocks every app in it, except one the
+        // parent explicitly allowed or gave its own limit to - that explicit, per-app choice always wins.
+        val blockedCats = (controls.optJSONArray("blocked_categories") ?: JSONArray()).let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }
+        if (blockedCats.isNotEmpty()) {
+            for ((pkg, cat) in appCategories) {
+                if (cat in blockedCats && pkg !in unlimited && pkg !in limits) blocked.add(pkg)
             }
         }
         return Policy(
@@ -96,9 +104,14 @@ object PolicyStore {
         )
     }
 
+    private fun categoryMap(prefs: SharedPreferences): Map<String, String> = try {
+        val a = JSONArray(prefs.getString("policy_categories", "[]"))
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.associate { it.optString("package_id") to it.optString("category", "other") }
+    } catch (e: Exception) { emptyMap() }
+
     fun cached(prefs: SharedPreferences): Policy? {
         val c = prefs.getString("policy_controls", null) ?: return null
-        return try { parse(JSONObject(c), JSONArray(prefs.getString("policy_rules", "[]")), prefs.getBoolean("policy_loc", false)) } catch (e: Exception) { null }
+        return try { parse(JSONObject(c), JSONArray(prefs.getString("policy_rules", "[]")), prefs.getBoolean("policy_loc", false), categoryMap(prefs)) } catch (e: Exception) { null }
     }
 
     /** Asks the server. Returns null when there is no internet; the caller then keeps the last copy. */
@@ -133,7 +146,15 @@ object PolicyStore {
             }
             deps.prefs.edit().putString("approved_domains", approved.toString()).apply()
         }
-        return parse(c, rules, loc)
+        // Package -> category, so a whole-category block (Games, Social, ...) can be applied on-device with no
+        // extra network round-trip at enforcement time.
+        val installed = (deps.client.select("installed_apps", "select=package_id,category&child_id=eq.$childId&uninstalled_at=is.null") as? ApiResult.Ok)?.value
+        if (installed != null) deps.prefs.edit().putString("policy_categories", installed.toString()).apply()
+        // Safe zones the parent set up for this child (or the whole family). Cached so a missed check-in still
+        // has the latest zones ready next tick.
+        val geo = (deps.client.select("geofences", "select=id,name,lat,lng,radius_m,notify_on&enabled=eq.true&or=(child_id.eq.$childId,child_id.is.null)") as? ApiResult.Ok)?.value
+        if (geo != null) deps.prefs.edit().putString("policy_geofences", geo.toString()).apply()
+        return parse(c, rules, loc, categoryMap(deps.prefs))
     }
 }
 
@@ -363,6 +384,8 @@ class EnforcementService : Service() {
     private var lastUploadMs = 0L
     private var lastUploadedAt = 0L
     private var lastActivityLogMs = 0L
+    private var lastGeoCheckMs = 0L
+    private var geoInside: MutableSet<String>? = null
     private var lastMonitoringSyncMs = 0L
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -665,6 +688,43 @@ class EnforcementService : Service() {
                         } catch (e: Exception) { /* next time */ }
                     }
                 }
+                // Safe zones ("geofences"): tell the parent when the child enters or leaves one. Pure local
+                // maths against the cached zone list, so it still works offline; only the alert itself needs
+                // the network, and that is retried next tick if it fails.
+                if (sharing && ll != null && now - lastGeoCheckMs > 30_000L) {
+                    lastGeoCheckMs = now
+                    try {
+                        val zones = JSONArray(prefs.getString("policy_geofences", "[]"))
+                        val inside = geoInside ?: HashSet<String>().also { geoInside = it }
+                        for (i in 0 until zones.length()) {
+                            val z = zones.optJSONObject(i) ?: continue
+                            val id = z.optString("id"); if (id.isBlank()) continue
+                            val dKm = haversineKm(ll.latitude, ll.longitude, z.optDouble("lat"), z.optDouble("lng"))
+                            val isIn = dKm * 1000.0 <= z.optInt("radius_m", 200)
+                            val wasIn = inside.contains(id)
+                            if (isIn != wasIn) {
+                                if (isIn) inside.add(id) else inside.remove(id)
+                                val notifyOn = z.optString("notify_on", "both")
+                                val shouldTell = notifyOn == "both" || (isIn && notifyOn == "enter") || (!isIn && notifyOn == "exit")
+                                if (shouldTell) {
+                                    val d = ChildDeps.get(applicationContext)
+                                    val fam = d.prefs.getString("family_id", ""); val ch = d.prefs.getString("child_id", ""); val dev = d.prefs.getString("device_id", "")
+                                    val name = z.optString("name", "a safe zone")
+                                    if (!fam.isNullOrBlank() && !ch.isNullOrBlank() && !dev.isNullOrBlank()) {
+                                        scope.launch {
+                                            try {
+                                                d.repo.notifyFamily(
+                                                    fam, ch, dev, if (isIn) "geofence_enter" else "geofence_exit", "warning",
+                                                    if (isIn) "Arrived at $name" else "Left $name", "",
+                                                )
+                                            } catch (e: Exception) { /* next time */ }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) { /* next time */ }
+                }
                 // If the child switches Location (GPS) off while sharing is on, apps stop until it is switched back on.
                 if (sharing && !PermissionChecks.isGranted(applicationContext, Perm.LOCATION, null) && fg != null && fg !in allowed && fg !in settingsPackages) {
                     covering = true
@@ -728,6 +788,15 @@ class EnforcementService : Service() {
         /** True when the service has checked the rules in the last few seconds. */
         fun isRunning(prefs: SharedPreferences, withinMs: Long = 15_000L): Boolean = System.currentTimeMillis() - prefs.getLong("enf_tick_ms", 0L) < withinMs
     }
+}
+
+/** Distance in kilometres between two points on Earth. Good enough for safe-zone radii (metres, not millimetres). */
+fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val r = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1); val dLng = Math.toRadians(lng2 - lng1)
+    val a = kotlin.math.sin(dLat / 2).let { it * it } +
+        kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) * kotlin.math.sin(dLng / 2).let { it * it }
+    return r * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
 }
 
 /** Sends the phone's position to the family. The server only accepts it when the parent turned location sharing on. */

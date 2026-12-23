@@ -162,11 +162,13 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
     var picked by remember { mutableStateOf<InstApp?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var usageL by remember(child.id) { mutableStateOf(usage) }
+    var blockedCats by remember(child.id) { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(child.id, reload) {
         val u = repo.usageForDay(child.id, LocalDate.now(FamilyZone.current)); if (u is ApiResult.Ok) usageL = u.value
         val a = repo.installedApps(child.id); if (a is ApiResult.Ok) apps = a.value else error = (a as? ApiResult.Err)?.message
         val r = repo.appRules(child.id); if (r is ApiResult.Ok) rules = r.value
+        val c = repo.controls(child.id); if (c is ApiResult.Ok) blockedCats = c.value?.blockedCategories ?: emptyList()
     }
     var focusDone by remember(focus) { mutableStateOf(false) }
     LaunchedEffect(apps, focus) {
@@ -188,6 +190,17 @@ internal fun AppLimitsScreen(child: ChildRow, familyId: String, repo: ParentRepo
     }
 
     FlScreen("App limits", onBack) {
+        Text("Block by category", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+        Text("Blocks every app of that kind at once, old or new. An app you've separately allowed or limited stays that way.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+        AppCategories.ALL.forEach { (key, label) ->
+            val on = key in blockedCats
+            FlSwitchBlock(label, null, on) { checked ->
+                val next = if (checked) blockedCats + key else blockedCats - key
+                blockedCats = next
+                scope.launch { repo.setBlockedCategories(child.id, next) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Box {
                 FlPill(when (sort) { "time" -> "Time spent"; "recent" -> "Recently installed"; else -> "Name" }, light = true, onClick = { sortMenu = true })

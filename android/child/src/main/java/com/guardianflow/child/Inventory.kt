@@ -15,6 +15,26 @@ import java.time.Instant
 object InventorySync {
     private fun md5(s: String) = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
+    /**
+     * The app's own developer-declared Play Store category, already sitting on the phone - free, no network
+     * call, no guessing from the app's name. Most apps set this; ones that don't fall back to "other", same
+     * as before. This is what lets the parent block "Games" or "Social" as a whole instead of one app at a time.
+     */
+    fun category(ctx: Context, pkg: String): String = try {
+        val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
+        when (if (android.os.Build.VERSION.SDK_INT >= 26) ai.category else -1) {
+            android.content.pm.ApplicationInfo.CATEGORY_GAME -> "games"
+            android.content.pm.ApplicationInfo.CATEGORY_SOCIAL -> "social"
+            android.content.pm.ApplicationInfo.CATEGORY_VIDEO -> "video"
+            android.content.pm.ApplicationInfo.CATEGORY_AUDIO -> "music"
+            android.content.pm.ApplicationInfo.CATEGORY_NEWS -> "news"
+            android.content.pm.ApplicationInfo.CATEGORY_IMAGE -> "photo"
+            android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
+            android.content.pm.ApplicationInfo.CATEGORY_MAPS -> "maps"
+            else -> "other"
+        }
+    } catch (e: Exception) { "other" }
+
     suspend fun run(ctx: Context) {
         val deps = ChildDeps.get(ctx)
         val prefs = deps.prefs
@@ -35,7 +55,7 @@ object InventorySync {
 
         if (!prefs.getBoolean("inv_initial_done", false)) {
             val arr = JSONArray()
-            apps.forEach { (pkg, name) -> arr.put(JSONObject().put("package_id", pkg).put("name", name.take(120).ifBlank { pkg }).put("category", "other").put("source", "unknown")) }
+            apps.forEach { (pkg, name) -> arr.put(JSONObject().put("package_id", pkg).put("name", name.take(120).ifBlank { pkg }).put("category", category(ctx, pkg)).put("source", "unknown")) }
             val r = deps.client.rpc("submit_initial_inventory", JSONObject().put("p_apps", arr).put("p_hash", hash))
             if (r is ApiResult.Ok) {
                 prefs.edit().putBoolean("inv_initial_done", true).putString("inv_hash", hash).putString("inv_ids", ids.joinToString(",")).apply()
@@ -52,7 +72,7 @@ object InventorySync {
         apps.forEach { (pkg, name) ->
             rows.put(
                 JSONObject().put("family_id", familyId).put("child_id", childId).put("device_id", deviceId).put("package_id", pkg)
-                    .put("name", name.take(120).ifBlank { pkg }).put("category", "other").put("source", "unknown")
+                    .put("name", name.take(120).ifBlank { pkg }).put("category", category(ctx, pkg)).put("source", "unknown")
                     .put("last_seen_at", now).put("uninstalled_at", JSONObject.NULL)
             )
         }

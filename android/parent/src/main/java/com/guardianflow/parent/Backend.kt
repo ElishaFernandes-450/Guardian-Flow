@@ -50,6 +50,7 @@ data class Controls(
     val callsIncoming: Boolean = true, val callsOutgoing: Boolean = true,
     val recordCalls: Boolean = false, val smartAlerts: Boolean = false,
     val blockedWords: List<String> = emptyList(),
+    val blockedCategories: List<String> = emptyList(),
 ) {
     val locked: Boolean get() = lockedAt != null
     fun bonusActive(): Boolean = bonusUntil?.isAfter(Instant.now()) == true
@@ -58,6 +59,10 @@ data class Controls(
         val today = LocalDate.now(FamilyZone.current)
         return if (todayMinutes != null && todayDate == today.toString()) todayMinutes else weekly[today.dayOfWeek.value - 1]
     }
+}
+/** The app-category keys the child's phone can report (Android's own Play Store categories), with a label for the parent app. */
+object AppCategories {
+    val ALL = listOf("games" to "Games", "social" to "Social", "video" to "Video & streaming", "music" to "Music & audio", "news" to "News & reading", "photo" to "Photo & camera", "productivity" to "Productivity", "maps" to "Maps & navigation")
 }
 data class SessionRow(val id: String, val created: Instant?, val updated: Instant?, val device: String, val ip: String?, val current: Boolean)
 data class FamilyMember(val userId: String, val email: String, val name: String?, val role: String, val isMe: Boolean)
@@ -195,6 +200,7 @@ class ParentRepo(val client: SupabaseClient) {
             callsIncoming = o.optBoolean("calls_incoming_enabled", true), callsOutgoing = o.optBoolean("calls_outgoing_enabled", true),
             recordCalls = o.optBoolean("record_calls_enabled", false), smartAlerts = o.optBoolean("smart_alerts_enabled", false),
             blockedWords = (o.optJSONArray("blocked_words") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { a.optString(it) } },
+            blockedCategories = (o.optJSONArray("blocked_categories") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { a.optString(it) } },
         )
     }
 
@@ -211,6 +217,44 @@ class ParentRepo(val client: SupabaseClient) {
      *  against chat messages and browser addresses/searches on the child's phone either way. */
     suspend fun setBlockedWords(childId: String, words: List<String>): ApiResult<Unit> =
         updateControls(childId, JSONObject().put("blocked_words", JSONArray().also { a -> words.forEach { a.put(it) } }))
+
+    /** Block a whole kind of app (Games, Social, Video...) instead of one at a time. An app the parent has
+     *  separately allowed or given its own time limit to is left alone even if its category is blocked. */
+    suspend fun setBlockedCategories(childId: String, categories: List<String>): ApiResult<Unit> =
+        updateControls(childId, JSONObject().put("blocked_categories", JSONArray().also { a -> categories.forEach { a.put(it) } }))
+
+    // ───────────────────────────────── safe zones (geofences) ─────────────────────────────────
+    data class Geofence(val id: String, val childId: String?, val name: String, val lat: Double, val lng: Double, val radiusM: Int, val notifyOn: String, val enabled: Boolean)
+
+    /** [childId] null means "every child in the family". */
+    suspend fun geofences(familyId: String): ApiResult<List<Geofence>> =
+        client.select("geofences", "select=id,child_id,name,lat,lng,radius_m,notify_on,enabled&family_id=eq.$familyId&order=created_at.desc").map { a ->
+            a.objects().map { Geofence(it.getString("id"), if (it.isNull("child_id")) null else it.getString("child_id"), it.optString("name"), it.optDouble("lat"), it.optDouble("lng"), it.optInt("radius_m"), it.optString("notify_on", "both"), it.optBoolean("enabled", true)) }
+        }
+
+    suspend fun addGeofence(familyId: String, childId: String?, name: String, lat: Double, lng: Double, radiusM: Int): ApiResult<Unit> =
+        client.insert(
+            "geofences",
+            JSONObject().put("family_id", familyId).put("child_id", childId ?: JSONObject.NULL).put("name", name)
+                .put("lat", lat).put("lng", lng).put("radius_m", radiusM).put("notify_on", "both"),
+        ).map { Unit }
+
+    suspend fun deleteGeofence(id: String): ApiResult<Unit> = client.delete("geofences", "id=eq.$id")
+
+    suspend fun setGeofenceEnabled(id: String, enabled: Boolean): ApiResult<Unit> =
+        client.update("geofences", "id=eq.$id", JSONObject().put("enabled", enabled))
+
+    // ───────────────────────────────── family pause ─────────────────────────────────
+    /** One tap to lock every child in the family at once (reuses the same per-child lock every "Lock now" button
+     *  already uses) - and one tap to undo it. Matches the per-child lock either way: it does not change bonus
+     *  time or any other setting, it only sets/clears locked_at for everyone. */
+    suspend fun familyPause(childIds: List<String>, lock: Boolean): ApiResult<Unit> {
+        for (id in childIds) {
+            val r = updateControls(id, JSONObject().put("locked_at", if (lock) Instant.now().toString() else JSONObject.NULL))
+            if (r is ApiResult.Err) return r
+        }
+        return ApiResult.Ok(Unit)
+    }
 
     // ───────── calls, messages, smart alerts, call recordings ─────────
 
