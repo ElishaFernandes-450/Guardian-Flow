@@ -905,3 +905,52 @@ private fun WeekChart(values: List<Int>, labels: List<String>) {
         }
     }
 }
+
+private data class ChecklistItem(val title: String, val body: String, val on: Boolean, val toggle: (Boolean) -> Unit)
+
+/**
+ * Shown once right after a sign-in (first ever, or after signing out and back in): a single screen of every
+ * protection that is currently off, so nothing important gets missed by only opening one settings page at a
+ * time. Turn any of them on right here, or skip the whole screen and do it later from Settings.
+ */
+@Composable
+internal fun ControlsChecklistScreen(child: ChildRow, repo: ParentRepo, onDone: () -> Unit) {
+    var c by remember(child.id) { mutableStateOf<Controls?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(child.id) { c = repo.controls(child.id).orNull() }
+    fun patch(p: org.json.JSONObject) { scope.launch { repo.updateControls(child.id, p); c = repo.controls(child.id).orNull() } }
+
+    FlScreen("Set up ${child.name}'s protection", onBack = onDone) {
+        Text(
+            "Here's everything you can turn on for ${child.name}. Nothing here is required - skip it and come back from Settings any time.",
+            color = GfColors.Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        val cc = c
+        if (cc == null) {
+            FlBlock { Text("Loading...", color = GfColors.Muted) }
+        } else {
+            val items = listOf(
+                ChecklistItem("Smart alerts", "Flag risky messages with a screengrab.", cc.smartAlerts) { patch(org.json.JSONObject().put("smart_alerts_enabled", it)) },
+                ChecklistItem("Calls & texts", "See who calls and texts this phone.", cc.monitorCalls) { patch(org.json.JSONObject().put("monitor_calls_enabled", it)) },
+                ChecklistItem("Messages", "See chat app and browser activity.", cc.monitorMessages) { patch(org.json.JSONObject().put("monitor_messages_enabled", it)) },
+                ChecklistItem("Call recording", "Best-effort recording of calls (needs speakerphone).", cc.recordCalls) { patch(org.json.JSONObject().put("record_calls_enabled", it)) },
+                ChecklistItem("Location sharing", "See where this phone is.", child.locationSharing) { scope.launch { repo.setLocationSharing(child.id, it) } },
+                ChecklistItem("Daily time limit", "Cap how long the phone can be used each day.", cc.dailyEnabled) { patch(org.json.JSONObject().put("daily_limit_enabled", it)) },
+                ChecklistItem("Downtime", "Lock the phone automatically at bedtime.", cc.downtimeEnabled) { patch(org.json.JSONObject().put("downtime_enabled", it)) },
+            )
+            items.forEach { FlSwitchBlock(it.title, it.body, it.on, onChange = it.toggle) }
+            val left = items.count { !it.on }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (left == 0) "Everything here is turned on." else "$left more you could turn on, any time you like.",
+                color = GfColors.Muted, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onDone) { Text("Skip for now", color = GfColors.Muted) }
+            FlPill("Done", filled = true, onClick = onDone)
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}

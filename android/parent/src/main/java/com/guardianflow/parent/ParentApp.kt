@@ -66,6 +66,7 @@ internal sealed class Screen {
     object Auth : Screen()
     object FamilySetup : Screen()
     object Setup : Screen()
+    object ControlsChecklist : Screen()
     object Home : Screen()
     data class AddPhone(val child: ChildRow?) : Screen()
     data class Approve(val device: DeviceRow, val childName: String) : Screen()
@@ -110,6 +111,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     androidx.activity.compose.BackHandler(enabled = true) {
         when (screen) {
             is Screen.AddPhone, is Screen.Approve, is Screen.Detail -> { scope.launch { data.refresh(repo) }; screen = Screen.Home }
+            Screen.ControlsChecklist -> { prefs.edit().putBoolean("checklist_seen_${data.me?.familyId}", true).apply(); screen = Screen.Home }
             Screen.Home -> if (homeTab != 0) homeTab = 0 else askExit = true
             else -> askExit = true
         }
@@ -119,7 +121,7 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     // ───── screen lock: only touches reset the timer; background loading cannot keep the app open ─────
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val lockSettings = remember { LockSettings.get(ctx) }
-    val protectedScreen = screen is Screen.Home || screen is Screen.AddPhone || screen is Screen.Approve || screen is Screen.Detail
+    val protectedScreen = screen is Screen.Home || screen is Screen.AddPhone || screen is Screen.Approve || screen is Screen.Detail || screen is Screen.ControlsChecklist
     LaunchedEffect(Unit) {
         if (!AppLock.started) { AppLock.started = true; if (repo.client.hasSession) AppLock.locked = true }
         while (true) {
@@ -159,7 +161,11 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                         if (familyId == null) Screen.FamilySetup
                         else {
                             (repo.familyTimezone(familyId) as? ApiResult.Ok)?.let { FamilyZone.set(it.value) }
-                            data.refresh(repo); Screen.Home
+                            data.refresh(repo)
+                            // Every fresh sign-in (first open, or after a sign-out), show what still needs turning
+                            // on or off for this family - once per sign-in, not every time Home is reached.
+                            if (data.children.isNotEmpty() && !prefs.getBoolean("checklist_seen_$familyId", false)) Screen.ControlsChecklist
+                            else Screen.Home
                         }
                     }
                     is ApiResult.Err -> if (m.code == "session_ended" || m.httpStatus == 401) { repo.client.signOutLocal(); Screen.Auth } else Screen.Boot
@@ -169,10 +175,17 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
     }
     LaunchedEffect(Unit) { route() }
 
+    /** So the controls checklist comes back next time anyone signs in to this phone - not just the first ever time. */
+    fun forgetChecklistSeen() {
+        val e = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("checklist_seen_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+
     Column(Modifier.fillMaxSize().background(com.guardianflow.core.ui.GfBackground)) {
       if (AppLock.locked && protectedScreen) {
         LockScreen(onSignOutToPassword = {
-            scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; screen = Screen.Auth }
+            scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; forgetChecklistSeen(); screen = Screen.Auth }
         })
       } else {
         Box(Modifier.weight(1f)) {
@@ -190,7 +203,11 @@ fun ParentApp(prefs: SharedPreferences, repo: ParentRepo, serverHost: String) {
                     onAddPhone = { screen = Screen.AddPhone(it) },
                     onApprove = { d, n -> screen = Screen.Approve(d, n) },
                     onOpen = { screen = Screen.Detail(it) },
-                    onSignedOut = { scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; screen = Screen.Auth } },
+                    onSignedOut = { scope.launch { repo.client.signOut("local"); data.me = null; data.loaded = false; homeTab = 0; AppLock.locked = false; forgetChecklistSeen(); screen = Screen.Auth } },
+                )
+                Screen.ControlsChecklist -> ControlsChecklistScreen(
+                    child = data.children.first(), repo = repo,
+                    onDone = { prefs.edit().putBoolean("checklist_seen_${data.me?.familyId}", true).apply(); screen = Screen.Home },
                 )
                 is Screen.AddPhone -> AddPhoneScreen(
                     data = data, repo = repo, existing = s.child,
