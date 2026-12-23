@@ -860,6 +860,13 @@ object SettingsGuard {
         // behind the parent's code is still a real deterrent, same as the App Info page above.
         "UserSettings", "UserDetailsSettings", "AddUser", "MultiUser", "UserAndAccount",
         "MasterClear", "FactoryReset", "ResetDashboard", "EraseEverything", "EraseAll",
+        // These were the real gap: a kid doesn't need Uninstall or Deactivate at all to quietly break
+        // monitoring - turning off Activity log (Accessibility), Usage access, or "Draw over other apps"
+        // from their own dedicated settings pages does the same job, and none of those three screens
+        // matched anything above. Guardian Flow's own setup flow already opens settings_ok_until before
+        // sending the child to any of these on purpose, so blocking them the rest of the time is safe.
+        "Accessibility", "UsageAccess", "SpecialAppAccess", "AppUsageAccess",
+        "OverlaySettings", "DrawOverlay", "SystemAlertWindow", "AppDrawOverlay",
     )
     private val installers = listOf("packageinstaller", "permissioncontroller")
 
