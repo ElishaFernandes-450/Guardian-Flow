@@ -74,7 +74,7 @@ data class InstApp(val packageId: String, val name: String, val firstSeen: Insta
 data class AppRule(val packageId: String, val rule: String, val minutes: Int?)
 data class UsageApp(val name: String, val seconds: Int, val packageId: String? = null)
 data class DayTotal(val date: LocalDate, val seconds: Int)
-data class Notice(val id: String, val title: String, val body: String, val createdAt: Instant?, val type: String, val severity: String)
+data class Notice(val id: String, val title: String, val body: String, val createdAt: Instant?, val type: String, val severity: String, val childId: String? = null)
 data class NewCode(val code: String, val expiresAt: Instant)
 data class ActivityRow(val packageId: String, val appName: String, val title: String, val startedAt: Instant, val endedAt: Instant)
 data class CallLogRow(val number: String, val direction: String, val startedAt: Instant?, val durationSec: Int?)
@@ -444,8 +444,8 @@ class ParentRepo(val client: SupabaseClient) {
 
     /** Up to 100 so the Notifications page has something real to scroll through, not just the last handful. */
     suspend fun notices(): ApiResult<List<Notice>> =
-        client.select("notifications", "select=id,title,body,created_at,type,severity&order=created_at.desc&limit=100").map { a ->
-            a.objects().map { Notice(it.getString("id"), it.optString("title", ""), it.optString("body", ""), it.instant("created_at"), it.optString("type", "device_event"), it.optString("severity", "info")) }
+        client.select("notifications", "select=id,title,body,created_at,type,severity,child_id&order=created_at.desc&limit=100").map { a ->
+            a.objects().map { Notice(it.getString("id"), it.optString("title", ""), it.optString("body", ""), it.instant("created_at"), it.optString("type", "device_event"), it.optString("severity", "info"), if (it.isNull("child_id")) null else it.optString("child_id")) }
         }
 
     suspend fun deleteNotice(id: String): ApiResult<Unit> = client.delete("notifications", "id=eq.$id")

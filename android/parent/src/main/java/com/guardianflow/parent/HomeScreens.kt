@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -204,7 +205,7 @@ internal fun HomeScreen(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PauseCircle, null, tint = GfColors.Ink) }
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Pause, null, tint = GfColors.Ink) }
                         Spacer(Modifier.width(12.dp))
                         Text("Pause everyone now", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
                     }
@@ -214,7 +215,7 @@ internal fun HomeScreen(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayCircle, null, tint = GfColors.Ink) }
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayArrow, null, tint = GfColors.Ink) }
                         Spacer(Modifier.width(12.dp))
                         Text("Resume everyone", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
                     }
@@ -291,6 +292,11 @@ internal fun HomeScreen(
                     data.notices,
                     onDelete = { n -> data.notices = data.notices.filter { it.id != n.id }; scope.launch { repo.deleteNotice(n.id) } },
                     onClearAll = { val had = data.notices; data.notices = emptyList(); scope.launch { val r = repo.deleteAllNotices(); if (r is ApiResult.Err) data.notices = had } },
+                    onApprove = { n ->
+                        val cid = n.childId
+                        data.notices = data.notices.filter { it.id != n.id }
+                        scope.launch { if (cid != null) repo.setBonus(cid, 15); repo.deleteNotice(n.id); if (cid != null && cid == child?.id) controls = repo.controls(cid).orNull() }
+                    },
                     onRefresh = { refreshNow() },
                     onBack = { sub = null },
                 )
@@ -337,8 +343,11 @@ internal fun HomeScreen(
 /** A full page, not a popup, so there's room to scroll through everything rather than a handful at a time.
  *  Each row is tinted by severity so a critical one (an SOS, say) stands out from a routine one at a glance. */
 @Composable
-internal fun NotificationsScreen(notices: List<Notice>, onDelete: (Notice) -> Unit, onClearAll: () -> Unit, onRefresh: () -> Unit, onBack: () -> Unit) {
+internal fun NotificationsScreen(notices: List<Notice>, onDelete: (Notice) -> Unit, onClearAll: () -> Unit, onApprove: (Notice) -> Unit = {}, onRefresh: () -> Unit, onBack: () -> Unit) {
     var confirmClearAll by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("all") }
+    fun group(n: Notice) = if (n.type == "extra_time_request") "requests" else if (n.severity == "warning" || n.severity == "critical") "alerts" else "other"
+    val shown = if (tab == "all") notices else notices.filter { group(it) == tab }
     FlScreen("Notifications", onBack) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -350,28 +359,42 @@ internal fun NotificationsScreen(notices: List<Notice>, onDelete: (Notice) -> Un
                 if (notices.isNotEmpty()) TextButton(onClick = { confirmClearAll = true }) { Text("Clear all", color = GfColors.Bad) }
             }
         }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("all" to "All", "alerts" to "Alerts", "requests" to "Requests", "other" to "Other").forEach { (k, label) ->
+                FlPill(label, light = tab != k, onClick = { tab = k })
+            }
+        }
         Spacer(Modifier.height(4.dp))
-        notices.forEach { n ->
+        shown.forEach { n ->
             val (bg, dot) = when (n.severity) {
                 "critical" -> GfColors.BadSoft to GfColors.Bad
                 "warning" -> GfColors.WarnSoft to GfColors.Warn
                 else -> GfColors.SoftBlue to GfColors.Muted
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bg).padding(14.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Box(Modifier.padding(top = 7.dp).size(9.dp).clip(CircleShape).background(dot))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(n.title, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
-                        if (n.body.isNotBlank()) Text(n.body, color = GfColors.Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                        Text(agoText(n.createdAt), color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Box(Modifier.padding(top = 7.dp).size(9.dp).clip(CircleShape).background(dot))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(n.title, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                            if (n.body.isNotBlank()) Text(n.body, color = GfColors.Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                            Text(agoText(n.createdAt), color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        IconButton(onClick = { onDelete(n) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Close, contentDescription = "Delete", tint = GfColors.Muted) }
                     }
-                    IconButton(onClick = { onDelete(n) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.Close, contentDescription = "Delete", tint = GfColors.Muted) }
+                    if (n.type == "extra_time_request") {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { onDelete(n) }) { Text("Deny", color = GfColors.Bad) }
+                            Spacer(Modifier.width(8.dp))
+                            FlPill("Approve", filled = true, onClick = { onApprove(n) })
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
-        if (notices.isEmpty()) FlBlock { Text("Nothing here yet. Things like an SOS, a blocked site, or a flagged message will show up here.", color = GfColors.Muted) }
+        if (shown.isEmpty()) FlBlock { Text(if (notices.isEmpty()) "Nothing here yet. Things like an SOS, a blocked site, or a flagged message will show up here." else "Nothing in this tab.", color = GfColors.Muted) }
         Spacer(Modifier.height(20.dp))
     }
     if (confirmClearAll) {
