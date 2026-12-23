@@ -479,9 +479,13 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
     var loc by remember(child?.id) { mutableStateOf<LocPoint?>(null) }
     var loaded by remember(child?.id) { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    var zones by remember(child?.id) { mutableStateOf<List<ParentRepo.Geofence>>(emptyList()) }
+    var addZone by remember { mutableStateOf(false) }
     LaunchedEffect(child?.id, data.tick, reload) {
         val id = child?.id
         if (id != null) { loc = (repo.latestLocation(id) as? ApiResult.Ok)?.value; loaded = true }
+        val fam = data.me?.familyId
+        if (fam != null) zones = (repo.geofences(fam) as? ApiResult.Ok)?.value ?: emptyList()
     }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -526,10 +530,61 @@ internal fun LocationTab(child: ChildRow?, repo: ParentRepo, data: AppData) {
                     FlPill("Refresh", modifier = Modifier.fillMaxWidth(), light = true, onClick = { reload += 1 })
                 }
                 Text(
-                    "The map opens in your own Maps app, so ${child.name}'s position is not sent to anyone else. Places with arrive and leave alerts are not built yet.",
+                    "The map opens in your own Maps app, so ${child.name}'s position is not sent to anyone else.",
                     color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
                 )
+                Spacer(Modifier.height(10.dp))
+                Text("Safe zones", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(6.dp))
+                Text(
+                    "Get told when ${child.name} arrives at or leaves a place, like home or school.",
+                    color = GfColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
+                )
+                zones.forEach { z ->
+                    FlBlock {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(z.name, color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                                Text("${z.radiusM} m radius" + (if (z.childId == null) " · every child" else ""), color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { scope.launch { repo.deleteGeofence(z.id); reload += 1 } }) { Text("Remove", color = GfColors.Bad) }
+                        }
+                    }
+                }
+                if (l != null) {
+                    FlPill("Add this place as a safe zone", modifier = Modifier.fillMaxWidth(), filled = true, onClick = { addZone = true })
+                } else {
+                    FlBlock { Text("A safe zone is centred on ${child.name}'s last known place above - wait for one to come in first.", color = GfColors.Muted) }
+                }
             }
         }
+    }
+    if (addZone) {
+        val l = loc
+        var name by remember { mutableStateOf("") }
+        var radius by remember { mutableIntStateOf(200) }
+        AlertDialog(
+            onDismissRequest = { addZone = false },
+            title = { Text("Add a safe zone") },
+            text = {
+                Column {
+                    Text("Centred on ${child?.name ?: "this child"}'s last known place.", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name, like \"Home\" or \"School\"") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text("Radius: $radius m", color = GfColors.Ink)
+                    Stepper(radius, step = 50, min = 50, max = 2000) { radius = it }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && l != null, onClick = {
+                    val fam = data.me?.familyId; val cid = child?.id; val point = l
+                    if (fam != null && cid != null && point != null) {
+                        scope.launch { repo.addGeofence(fam, cid, name.trim(), point.lat, point.lng, radius); reload += 1 }
+                    }
+                    addZone = false
+                }) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { addZone = false }) { Text("Cancel") } },
+        )
     }
 }

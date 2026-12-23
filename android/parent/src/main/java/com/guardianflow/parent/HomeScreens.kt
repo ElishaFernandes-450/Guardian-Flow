@@ -199,6 +199,29 @@ internal fun HomeScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(GfColors.SoftBlue))
                     Spacer(Modifier.height(6.dp))
                     Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                            .clickable { scope.launch { drawerState.close(); repo.familyPause(kids.map { it.id }, lock = true); if (child != null) controls = repo.controls(child.id).orNull() } }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PauseCircle, null, tint = GfColors.Ink) }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Pause everyone now", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                            .clickable { scope.launch { drawerState.close(); repo.familyPause(kids.map { it.id }, lock = false); if (child != null) controls = repo.controls(child.id).orNull() } }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(GfColors.SoftBlue), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayCircle, null, tint = GfColors.Ink) }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Resume everyone", color = GfColors.Ink, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(GfColors.SoftBlue))
+                    Spacer(Modifier.height(6.dp))
+                    Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).clickable { scope.launch { drawerState.close() }; sub = Sub.AccessCode }.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
