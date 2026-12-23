@@ -129,6 +129,9 @@ fun ChildApp(
     LaunchedEffect(stage) {
         if (prefs.getBoolean("linked", false)) PermissionWatcher.schedule(context)
     }
+    // Self-update check: runs whether or not the phone is linked yet, since there is nothing else that
+    // would ever offer this app an update (it is not on the Play Store).
+    LaunchedEffect(Unit) { UpdateWorker.schedule(context) }
 
     // Sign-out/unlink can happen in the background; notice it when the app comes back.
     // Also report straight away once the phone has just been linked.

@@ -102,3 +102,25 @@ jobs:
             android/parent/build/reports/lint-results-debug.*
             out/SHA256.txt
           if-no-files-found: warn
+      - name: Publish the update files to Cloudflare, if that is set up
+        if: ${{ env.GF_KEYSTORE_PATH != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GF_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Cloudflare auto-update: not set up yet (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets missing) - apps still install from the GitHub Actions download link, they just won't update themselves."
+            exit 0
+          fi
+          # Only published once there is a fixed signing key (above), because an auto-update is useless if the
+          # file it fetches can never install over what is already on the phone.
+          KIDS_SHA=$(sha256sum out/GF-Kids.apk | cut -d' ' -f1)
+          PARENT_SHA=$(sha256sum out/GF-Parent.apk | cut -d' ' -f1)
+          printf '{"versionCode": %s, "kidsApkUrl": "%s", "parentApkUrl": "%s", "kidsSha256": "%s", "parentSha256": "%s"}\n' \
+            "$GF_VERSION_CODE" \
+            "https://guardianflow-updates.pages.dev/GF-Kids.apk" \
+            "https://guardianflow-updates.pages.dev/GF-Parent.apk" \
+            "$KIDS_SHA" "$PARENT_SHA" > out/update.json
+          cat out/update.json
+          npx --yes wrangler@3 pages deploy out --project-name=guardianflow-updates --branch=main --commit-dirty=true

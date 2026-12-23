@@ -34,6 +34,7 @@ class MainActivity : FragmentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 21)
         }
         DeviceWatchWorker.schedule(this)
+        UpdateWorker.schedule(this)
         val prefs = getSharedPreferences("gf_parent", Context.MODE_PRIVATE)
         val cfg = SupabaseConfig(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY)
         val client = SupabaseClient(cfg, PrefsSessionStore(this, "gf_parent_session"))

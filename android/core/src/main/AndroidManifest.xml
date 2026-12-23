@@ -1,2 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Lets this app install an update it has downloaded for itself (self-updating, since Guardian Flow
+         is not on the Play Store). Merged into both the parent and kids apps from this shared module. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <receiver
+            android:name="com.guardianflow.core.update.InstallResultReceiver"
+            android:exported="false" />
+    </application>
+</manifest>
