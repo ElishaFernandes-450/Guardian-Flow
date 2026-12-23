@@ -323,13 +323,15 @@ internal fun PermissionsScreen(
             title = { Text("Allow restricted settings") },
             text = {
                 Text(
-                    "1. Tap \"Open app info\" below.\n" +
-                        "2. Tap the three dots (⋮) at the top right.\n" +
-                        "3. Tap \"Allow restricted settings\" and confirm with your PIN or fingerprint.\n" +
-                        "4. Come back here and try the switch again.\n\n" +
-                        "Some phones do not show the three dots at all - that is fine, it just means this phone " +
-                        "does not block the switch that way. Close this, tap \"Turn on\" for Activity log again, " +
-                        "and go straight to the Accessibility list to turn it on there."
+                    "The three dots only appear AFTER you first try the switch in Accessibility, so do this in order:\n\n" +
+                        "1. Go to Accessibility (Close this first, then tap \"Turn on\" for Activity log again).\n" +
+                        "2. Find Guardian Flow Kids and tap it, then tap its switch, even though it looks stuck off.\n" +
+                        "3. A message about a \"restricted setting\" will pop up - tap OK on it.\n" +
+                        "4. Now tap \"Open app info\" below. The three dots (⋮) at the top right should now be there.\n" +
+                        "5. Tap the three dots, then \"Allow restricted settings\", and confirm with your PIN or fingerprint.\n" +
+                        "6. Go back to Accessibility and turn the switch on - it should work now.\n\n" +
+                        "If the three dots still don't show up after step 3, this phone isn't blocking the switch that way, " +
+                        "and going straight back to Accessibility to turn it on should just work."
                 )
             },
             confirmButton = {
