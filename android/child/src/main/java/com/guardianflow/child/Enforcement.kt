@@ -867,6 +867,11 @@ object SettingsGuard {
         // sending the child to any of these on purpose, so blocking them the rest of the time is safe.
         "Accessibility", "UsageAccess", "SpecialAppAccess", "AppUsageAccess",
         "OverlaySettings", "DrawOverlay", "SystemAlertWindow", "AppDrawOverlay",
+        // Call-blocking (call_number_rules) works through Android's own "call screening" role, not a
+        // permission - it can be handed to a different app (or to none) from Settings' "Default apps"
+        // picker without ever touching this app's own pages. Same fix, same reasoning: the app's own
+        // setup flow already opens settings_ok_until before asking for this role.
+        "DefaultApps", "CallScreening", "SpamProtection", "RoleSettings", "DefaultRole",
     )
     private val installers = listOf("packageinstaller", "permissioncontroller")
 
