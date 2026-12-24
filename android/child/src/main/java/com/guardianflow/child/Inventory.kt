@@ -114,7 +114,11 @@ object IconSync {
             if (pkg in done || !pkg.matches(Regex("^[A-Za-z0-9._:-]{1,200}$"))) continue
             val bytes = png(ctx, pkg) ?: continue
             val r = deps.client.uploadObject("app-icons", "$fam/$child/$pkg.png", bytes, "image/png")
-            if (r is ApiResult.Err) return          // try again next time
+            // One app's icon failing to upload (a bad icon file, a transient network blip) used to stop every
+            // app after it in this list from ever being tried, this run or any future run, since the ones
+            // before the failure were already marked "done" and the loop never reached the rest. Skip just the
+            // one that failed and keep going - it is retried on its own next time since it was never marked done.
+            if (r is ApiResult.Err) continue
             done.add(pkg); sent += 1
             if (sent >= 25) break
         }

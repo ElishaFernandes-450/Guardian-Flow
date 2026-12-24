@@ -162,8 +162,20 @@ class ParentRepo(val client: SupabaseClient) {
         client.update("children", "id=eq.$childId", JSONObject().put("daily_limit_minutes", minutes ?: JSONObject.NULL))
 
     suspend fun usageForDay(childId: String, day: LocalDate): ApiResult<List<UsageApp>> =
-        client.select("app_usage_daily", "select=app_name,seconds,package_id&child_id=eq.$childId&usage_date=eq.$day&order=seconds.desc").map { a ->
-            a.objects().map { UsageApp(it.getString("app_name"), it.getInt("seconds"), it.str("package_id")) }
+        client.select("app_usage_daily", "select=app_name,seconds,package_id&child_id=eq.$childId&usage_date=eq.$day").map { a ->
+            // One row per device, not per app - a child with more than one linked device (or one that was
+            // reinstalled, which gets a new device row) can have the same app split across two rows for the
+            // same day. Merge by package_id so each app only ever shows once, with its total time across every
+            // device, before applying the order/limit the screen expects.
+            val byPkg = LinkedHashMap<String, UsageApp>()
+            a.objects().forEach { o ->
+                val pkg = o.str("package_id") ?: ""
+                val name = o.getString("app_name")
+                val secs = o.getInt("seconds")
+                val existing = byPkg[pkg]
+                byPkg[pkg] = if (existing == null) UsageApp(name, secs, pkg) else existing.copy(seconds = existing.seconds + secs)
+            }
+            byPkg.values.sortedByDescending { it.seconds }
         }
 
     /** Total seconds per day for the last [days] days, oldest first, with zero for days without data. */

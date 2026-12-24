@@ -44,9 +44,28 @@ class ActivityLogService : AccessibilityService() {
             // Enforcement.kt (which stays on as a backup for phones where Activity log is off) — that gap in timing
             // is exactly what let a fast tap slip through before.
             if (SettingsGuard.isProtectedPage(pkg, e.className?.toString())) {
-                val okUntil = try { ChildDeps.get(this).prefs.getLong("settings_ok_until", 0L) } catch (ex: Exception) { 0L }
-                if (System.currentTimeMillis() > okUntil) {
-                    try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+                val prefs = try { ChildDeps.get(this).prefs } catch (ex: Exception) { null }
+                val okUntil = try { prefs?.getLong("settings_ok_until", 0L) ?: 0L } catch (ex: Exception) { 0L }
+                val cls = e.className?.toString() ?: ""
+                val allowedClass = try { prefs?.getString("settings_ok_class", null) } catch (ex: Exception) { null }
+                when {
+                    System.currentTimeMillis() > okUntil -> {
+                        try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+                    }
+                    allowedClass == null -> {
+                        // The first protected page seen inside the window is the one screen Guardian Flow itself
+                        // just opened (the setup flow always opens exactly one). Remember which page that was so
+                        // this same page can keep loading, dialogs included - but nothing else gets a free pass.
+                        try { prefs?.edit()?.putString("settings_ok_class", cls)?.apply() } catch (ex: Exception) {}
+                    }
+                    cls == allowedClass -> { /* same intended page continuing to load - let it be */ }
+                    else -> {
+                        // A second, different protected page inside the same window - this is a hop to an
+                        // unintended screen (e.g. Location settings onward to App Info), not a continuation of
+                        // the first. Block it and close the window immediately so it can't be used again.
+                        try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (ex: Exception) {}
+                        try { prefs?.edit()?.putLong("settings_ok_until", 0L)?.remove("settings_ok_class")?.apply() } catch (ex: Exception) {}
+                    }
                 }
             }
 

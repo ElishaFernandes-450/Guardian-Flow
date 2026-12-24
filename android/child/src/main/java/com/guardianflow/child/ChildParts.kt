@@ -236,8 +236,12 @@ internal fun PermissionsScreen(
                     SecondaryButton("Turn on", onClick = {
                         val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         when {
-                            p == Perm.NOTIFICATIONS -> requestNotifications()
-                            p == Perm.CALLS_MESSAGES -> requestCallsAndSms()
+                            // Android's own runtime-permission pop-up for these two also runs inside the
+                            // permission-controller app, which SettingsGuard treats as protected (same reason as
+                            // Uninstall) once Activity log is on - without opening this window first, the guard
+                            // would close the pop-up itself before it could ever be answered.
+                            p == Perm.NOTIFICATIONS -> { SettingsGuard.allowBriefly(context); requestNotifications() }
+                            p == Perm.CALLS_MESSAGES -> { SettingsGuard.allowBriefly(context); requestCallsAndSms() }
                             // Shows Android's own pop-up, like Notifications does, instead of only opening Settings.
                             // "Allow all the time" still has to be finished in Settings afterwards — Android itself
                             // requires that extra step for background location on every app, not just this one.

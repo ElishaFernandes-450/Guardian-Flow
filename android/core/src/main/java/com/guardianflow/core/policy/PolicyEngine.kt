@@ -66,10 +66,14 @@ object PolicyEngine {
         if (bonusActive(p, now.toInstant().toEpochMilli())) return null
         val unlimited = pkg in p.unlimited
         if (p.locked && !(unlimited && p.lockAllowsUnlimitedApps)) return Reason.LOCKED
+        // An unlimited app is meant to work through every time-based rule - Downtime and School time included,
+        // not just the daily/per-app limits below. Checking this before those two (not after, as it used to
+        // be) is the actual fix: Downtime/School used to return their own Reason first, so an unlimited app
+        // never even reached the "if (unlimited) return null" line during those windows.
+        if (unlimited) return null
         val nowMin = now.hour * 60 + now.minute
         if (p.downtimeEnabled && inWindow(nowMin, p.downtimeStartMin, p.downtimeEndMin)) return Reason.DOWNTIME
         if (p.schoolEnabled && now.dayOfWeek.value in p.schoolDays && inWindow(nowMin, p.schoolStartMin, p.schoolEndMin)) return Reason.SCHOOL
-        if (unlimited) return null
         val daily = dailyLimitMinutes(p, now.toLocalDate())
         if (daily != null && totalUsedSec >= daily * 60) return Reason.DAILY_LIMIT
         val appLimit = p.appLimitMinutes[pkg]

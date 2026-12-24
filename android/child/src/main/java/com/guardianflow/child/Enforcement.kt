@@ -743,12 +743,18 @@ class EnforcementService : Service() {
                 }
 
                 // Whole-phone rules (lock, bedtime, school, daily limit) cover the whole screen, whichever app is open.
-                // Calls and the emergency dialer stay usable. Skipped when the parent allowed unlimited apps.
+                // Calls and the emergency dialer stay usable. An app the parent marked unlimited is still let
+                // through on its own (see PolicyEngine.decide), so this only needs to skip covering the screen
+                // when the one app actually in front right now is itself exempt - not whenever ANY app anywhere
+                // happens to be on the unlimited list. The old version treated "unlimited list isn't empty" as
+                // "cover nothing, for any app, and hide the Emergency button too" - so having even one unlimited
+                // app silently gave every other app a free pass AND made Emergency unreachable at the same time.
                 if (p != null && awake && (fg == null || fg !in phone)) {
                     val wide = PolicyEngine.decide(p, zdt, u.total, 0, "device.wide", false)
                     val wholePhone = wide == Reason.LOCKED || wide == Reason.DOWNTIME || wide == Reason.SCHOOL || wide == Reason.DAILY_LIMIT
-                    val unlimitedAllowed = if (wide == Reason.LOCKED) p.lockAllowsUnlimitedApps else p.unlimited.isNotEmpty()
-                    if (wholePhone && wide != null && !unlimitedAllowed) {
+                    val appIsUnlimited = fg != null && fg in p.unlimited
+                    val exemptNow = if (wide == Reason.LOCKED) (appIsUnlimited && p.lockAllowsUnlimitedApps) else appIsUnlimited
+                    if (wholePhone && wide != null && !exemptNow) {
                         covering = true
                         overlay?.show(wide, "", p.emergencyContacts, onAsk = { askMore() }, onCode = { code, done -> redeem(code, done) })
                         overlay?.closeShade()
@@ -887,8 +893,16 @@ object SettingsGuard {
         return words.any { c.contains(it, true) }
     }
 
-    /** Called when Guardian Flow itself sends the child to a setup page, so the setup can finish. Lasts 2 minutes. */
+    /** Called when Guardian Flow itself sends the child to a setup page, so the setup can finish. The window
+     *  only ever lets through the ONE page actually opened under it (see isProtectedPage's caller in
+     *  ActivityLog.kt) - this 20 seconds is just how long that page is given to actually appear, not a general
+     *  settings-browsing allowance. */
     fun allowBriefly(ctx: Context) {
-        try { ChildDeps.get(ctx).prefs.edit().putLong("settings_ok_until", System.currentTimeMillis() + 120_000L).apply() } catch (e: Exception) {}
+        try {
+            ChildDeps.get(ctx).prefs.edit()
+                .putLong("settings_ok_until", System.currentTimeMillis() + 20_000L)
+                .remove("settings_ok_class")
+                .apply()
+        } catch (e: Exception) {}
     }
 }
