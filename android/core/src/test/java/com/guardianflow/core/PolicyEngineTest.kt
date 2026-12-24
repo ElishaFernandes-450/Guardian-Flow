@@ -91,10 +91,14 @@ class PolicyEngineTest {
         assertNull(decide(p, at(12), pkg = "com.other", app = 99_999))
     }
 
-    @Test fun unlimitedAppsSkipLimitsButNotDowntime() {
+    // An app on the unlimited list is meant to work through every time-based rule, Downtime and School
+    // included - not just Daily/App limits. (This test used to assert the opposite for Downtime; that was
+    // the actual bug, not the spec - a parent who marks an app unlimited means it, at any hour.)
+    @Test fun unlimitedAppsSkipDowntimeAndLimits() {
         val p = Policy(dailyEnabled = true, weeklyMinutes = List(7) { 10 }, unlimited = setOf("com.book"), downtimeEnabled = true)
         assertNull(decide(p, at(12), total = 99_999, pkg = "com.book"))
-        assertEquals(Reason.DOWNTIME, decide(p, at(22), pkg = "com.book"))
+        assertNull(decide(p, at(22), pkg = "com.book"))
+        assertEquals(Reason.DOWNTIME, decide(p, at(22), pkg = "com.other"))
     }
 
     @Test fun exemptAppsAreNeverStopped() {
