@@ -268,12 +268,14 @@ class LockOverlay(private val ctx: Context) {
             )
             val bottom = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
 
-            // Parent access: type the 6-digit code the parent made, or the "forgot your password" code.
+            // Parent access: type the per-child code or the family's master code (both 6-7 characters,
+            // letters and/or numbers), or the "forgot your password" code.
             if (reason != Reason.LOCATION_OFF && onCode != null) {
                 val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
                 box.addView(label("Locked out of your Guardian Flow account? Open the authenticator app you set up for \"Phone unlock backup code\" in Settings \u2192 Security \u2014 it shows a new code every 15 minutes.", 12f, dim))
                 val input = EditText(ctx).apply {
-                    hint = "6-digit parent code"; inputType = InputType.TYPE_CLASS_NUMBER; filters = arrayOf(InputFilter.LengthFilter(6))
+                    hint = "Parent code"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    filters = arrayOf(InputFilter.LengthFilter(7))
                     setTextColor(light); setHintTextColor(dim); gravity = Gravity.CENTER
                 }
                 val status = label("", 14f, dim)
@@ -282,7 +284,7 @@ class LockOverlay(private val ctx: Context) {
                     text = "Unlock"
                     setOnClickListener {
                         val c = input.text.toString()
-                        if (c.length == 6) { status.text = "Checking…"; onCode(c) { msg -> main.post { status.text = msg } } } else status.text = "Type all 6 digits."
+                        if (c.length in 6..7) { status.text = "Checking…"; onCode(c) { msg -> main.post { status.text = msg } } } else status.text = "Type the 6-7 character code."
                     }
                 })
                 box.addView(status)

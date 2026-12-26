@@ -213,8 +213,8 @@ internal fun FamilyScreen(repo: ParentRepo, myRole: String?, familyId: String?, 
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = code, onValueChange = { code = it.filter(Char::isDigit).take(10) }, singleLine = true,
-                        label = { Text("At least 6 digits") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        value = code, onValueChange = { code = it.filter(Char::isLetterOrDigit).uppercase().take(7) }, singleLine = true,
+                        label = { Text("6-7 letters and/or numbers") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
                     Text("Unlocks for this many minutes each time: $minutes", color = GfColors.Muted, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
